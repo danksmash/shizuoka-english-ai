@@ -59,6 +59,21 @@ dialog .actions{justify-content:flex-end}
     </form>
   </dialog>
 
+  <dialog id="targetChangeDialog" aria-labelledby="targetChangeTitle" aria-describedby="targetChangeDescription">
+    <h2 id="targetChangeTitle"></h2>
+    <p id="targetChangeDescription"></p>
+    <form id="targetChangeForm">
+      <div class="field">
+        <label for="targetChangeText">確認文を入力してください</label>
+        <input id="targetChangeText" type="text" required autocomplete="off" spellcheck="false" autofocus>
+      </div>
+      <div class="actions">
+        <button id="cancelTargetChangeBtn" class="secondary" type="button">キャンセル</button>
+        <button id="submitTargetChangeBtn" class="primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="card">
     <div class="top"><div><h2 style="margin:0;font-size:19px">2. Phase 3 児童別の分析上の担当国</h2><div class="muted">Phase 2の来校国籍群はStudy 1学級設定から自動参照します。ここはPhase 3の最終担当国だけを管理します。研究用匿名IDのみ表示します。</div></div></div>
     <section class="card"><h3>割付前の参加者監査</h3><p>担当国の空欄では自動除外しません。確認済みの研究不参加は <a href="/study-participants.html">研究参加者管理</a> で設定します。</p><div id="preflightBox" aria-live="polite"></div></section><div class="table-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>条件</th><th>学年</th><th>学級</th><th>研究ID</th><th>実践校の現在担当国</th><th>RQ1対応国</th><th>出典</th><th>改訂</th><th>監査情報</th></tr></thead><tbody id="targetRows"></tbody></table></div>
@@ -81,7 +96,24 @@ dialog .actions{justify-content:flex-end}
 
 <script>
 const $=id=>document.getElementById(id);let current=null;
-let allocating=false;
+let targetUpdatePending=false;
+const targetChanges={
+  freeze:{
+    label:'固定する',
+    title:'RQ1対応国表を固定',
+    description:'現在の対応国表を正式分析の参照表として保存します。',
+    pending:'対応国表を固定しています…',
+    complete:'対応国表を固定しました。'
+  },
+  unfreeze:{
+    label:'固定を解除する',
+    title:'RQ1対応国表の固定解除',
+    description:'対応国表を下書きに戻します。固定解除は履歴に残ります。',
+    pending:'対応国表の固定を解除しています…',
+    complete:'対応国表の固定を解除しました。'
+  }
+};
+let targetChangeMode='freeze';
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function status(id,msg,error=false){const el=$(id);el.textContent=msg||'';el.className='status '+(error?'error':msg?'ok':'');}
 async function api(path,opt={}){const r=await fetch(path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(opt.headers||{})},...opt});const type=r.headers.get('content-type')||'';const d=type.includes('application/json')?await r.json():await r.text();if(!r.ok){const e=new Error(d?.error||('HTTP_'+r.status));e.status=r.status;throw e;}return d;}
@@ -97,19 +129,20 @@ function render(){if(!current)return;const c=current.config||{},n=current.counts
 }
 function updateTargetButtons(){
   const frozen=current?.config?.status==='frozen';
-  $('initializeBtn').disabled=allocating||frozen||!current?.preflight?.ready;
-  $('freezeBtn').disabled=allocating||frozen||!current?.readyToFreeze;
-  $('unfreezeBtn').disabled=!frozen;
+  $('initializeBtn').disabled=targetUpdatePending||frozen||!current?.preflight?.ready;
+  $('freezeBtn').disabled=targetUpdatePending||frozen||!current?.readyToFreeze;
+  $('unfreezeBtn').disabled=targetUpdatePending||!frozen;
+  $('reloadBtn').disabled=targetUpdatePending;
 }
 function renderPreflight(a){if(!a)return;const labels={country_blank:'担当国の元データが空欄',country_unrecognized:'国名を認識できません（自動除外不可）',grade_missing:'学年未設定',study_metadata_missing:'研究条件未設定',study_class_mismatch:'研究条件と学級が一致しません',grade_class_mismatch:'学年と学級が一致しません',research_id_missing:'研究ID未設定',matching_intervention_grade_missing:'比較校と同学年の実践校がありません'};let html='<p><b>'+(a.ready?'割付前監査を通過':'割付前監査で要確認')+'</b>：正式参加 '+a.formalCount+'名 ／ 明示的不参加 '+a.excludedCount+'名 ／ 要確認 '+a.affectedParticipantCount+'名・'+a.issueCount+'件</p>';html+=(a.gradeDistributions||[]).map(g=>'<p>'+esc(g.gradeLevel)+'年：実践校 '+g.interventionN+'名 ／ 比較校 '+g.comparisonN+'名 ／ 担当国要確認 '+g.missingCountryN+'名<br>'+Object.entries(g.countryCounts||{}).map(([c,n])=>esc(c)+' '+n+'名').join('、')+'</p>').join('');html+=(a.issues||[]).map(r=>'<p class="error">'+esc(r.classId)+' ／ '+esc(r.researchId)+'：'+esc(labels[r.reason]||r.reason)+' ／ 登録値 '+esc(r.rawAssignedPartnerCountry||'（空欄）')+'</p>').join('');if(a.excluded?.length)html+='<details><summary>確認済みの不参加 '+a.excludedCount+'名</summary>'+a.excluded.map(r=>'<p>'+esc(r.classId)+' ／ '+esc(r.researchId)+'：研究不参加</p>').join('')+'</details>';$('preflightBox').innerHTML=html;}
 $('loginBtn').onclick=async()=>{try{status('loginStatus','確認中…');await api('/api/management/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});await check();}catch(e){status('loginStatus','ログインできません。',true);}};
 $('logoutBtn').onclick=async()=>{await api('/api/management/logout',{method:'POST',body:'{}'}).catch(()=>{});location.reload();};$('reloadBtn').onclick=load;
-$('initializeBtn').disabled=true;
+updateTargetButtons();
 $('initializeBtn').onclick=()=>$('allocationDialog').showModal();
 $('runAllocationBtn').onclick=async()=>{
-  if(allocating)return;
+  if(targetUpdatePending)return;
   $('allocationDialog').close();
-  allocating=true;
+  targetUpdatePending=true;
   updateTargetButtons();
   status('saveStatus','Phase 3担当国を取り込み、比較校の疑似担当国を自動割付しています…');
   try{
@@ -121,12 +154,49 @@ $('runAllocationBtn').onclick=async()=>{
     await load();
     status('saveStatus',errorText(e.message),true);
   }finally{
-    allocating=false;
+    targetUpdatePending=false;
     updateTargetButtons();
   }
 };
-$('freezeBtn').onclick=async()=>{const t=prompt('固定すると正式CSVの参照国になります。確認のため「RQ1対応国表を固定」と入力してください。')||'';if(!t)return;try{await api('/api/management/research-rq1/freeze',{method:'POST',body:JSON.stringify({confirmText:t})});await load();status('saveStatus','対応国表を固定しました。');}catch(e){status('saveStatus',errorText(e.message),true);}};
-$('unfreezeBtn').onclick=async()=>{const t=prompt('固定解除は履歴に残ります。確認のため「RQ1対応国表の固定解除」と入力してください。')||'';if(!t)return;try{await api('/api/management/research-rq1/unfreeze',{method:'POST',body:JSON.stringify({confirmText:t})});await load();status('saveStatus','固定を解除しました。再固定前は正式CSVを出力できません。');}catch(e){status('saveStatus',errorText(e.message),true);}};
+function showTargetChange(mode){
+  targetChangeMode=mode;
+  const action=targetChanges[mode];
+  $('targetChangeTitle').textContent=action.title;
+  $('targetChangeDescription').textContent=action.description+' 確認文は「'+action.title+'」です。';
+  $('targetChangeText').value='';
+  $('submitTargetChangeBtn').textContent=action.label;
+  $('submitTargetChangeBtn').disabled=true;
+  $('targetChangeDialog').showModal();
+}
+$('freezeBtn').onclick=()=>showTargetChange('freeze');
+$('unfreezeBtn').onclick=()=>showTargetChange('unfreeze');
+$('cancelTargetChangeBtn').onclick=()=>$('targetChangeDialog').close();
+$('targetChangeText').oninput=()=>{
+  $('submitTargetChangeBtn').disabled=$('targetChangeText').value.trim()!==targetChanges[targetChangeMode].title;
+};
+$('targetChangeForm').onsubmit=async event=>{
+  event.preventDefault();
+  const mode=targetChangeMode;
+  const action=targetChanges[mode];
+  const confirmText=$('targetChangeText').value.trim();
+  if(targetUpdatePending||confirmText!==action.title)return;
+  $('targetChangeDialog').close();
+  targetUpdatePending=true;
+  updateTargetButtons();
+  status('saveStatus',action.pending);
+  try{
+    const result=await api('/api/management/research-rq1/'+mode,{method:'POST',body:JSON.stringify({confirmText})});
+    current=result.status;
+    render();
+    status('saveStatus',action.complete);
+  }catch(e){
+    await load();
+    status('saveStatus',errorText(e.message),true);
+  }finally{
+    targetUpdatePending=false;
+    updateTargetButtons();
+  }
+};
 document.querySelectorAll('.dl').forEach(b=>b.onclick=()=>{if(b.disabled)return;location.href=b.dataset.url;status('downloadStatus','ダウンロードを開始しました。');});
 check();
 </script>
