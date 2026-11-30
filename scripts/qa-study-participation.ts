@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { STUDY1_FORMAL_PARTICIPANT_HASHES } from '../src/server/study1FormalParticipantHashes';
 import { formalStudy1ParticipantHash, normalizeStudyParticipantMetadata } from '../src/server/studyParticipantMetadata';
 import { planStudyParticipantUpdates } from '../src/server/studyParticipantUpdates';
@@ -34,6 +35,7 @@ assert.equal(normalizeStudyParticipantMetadata({ classId: '6-C1', attendanceNumb
 
 const collections = new Map<string, Map<string, Record<string, any>>>();
 let tick = 0, commitCount = 0, forceConflict = false;
+const rq1PageTokens: string[] = [];
 function collection(name: string) { if (!collections.has(name)) collections.set(name, new Map()); return collections.get(name)!; }
 function put(name: string, id: string, data: Record<string, any>) {
   collection(name).set(id, { ...structuredClone(data), _name: `projects/qa/databases/(default)/documents/${name}/${id}`, _updateTime: `2026-11-30T00:00:00.${String(++tick).padStart(6, '0')}Z` });
@@ -90,6 +92,21 @@ globalThis.fetch = async (input: any, init?: RequestInit) => {
   }
   const [name, id] = suffix.split('?')[0].slice(1).split('/').map(decodeURIComponent);
   if (id) { const row = collection(name).get(id); return row ? Response.json(document(row)) : new Response('', { status: 404 }); }
+  const search = new URL(url).searchParams;
+  const fields = search.getAll('mask.fieldPaths');
+  if (name === 'sessions' && fields.includes('history')) {
+    const pageToken = search.get('pageToken') || '';
+    rq1PageTokens.push(pageToken);
+    const rows = [...collection(name).values()];
+    const page = pageToken ? rows.slice(1) : rows.slice(0, 1);
+    return Response.json({
+      documents: page.map((row) => document({
+        ...Object.fromEntries(fields.filter((field) => field in row).map((field) => [field, row[field]])),
+        _name: row._name,
+      })),
+      nextPageToken: pageToken ? '' : 'test-second-page',
+    });
+  }
   return Response.json({ documents: [...collection(name).values()].map(document) });
 };
 const savedEnv = { ...process.env };
@@ -182,6 +199,32 @@ try {
   const analysisRows = current.map(r => ({ session_id: r.sessionId, dialogue_analysis_included: 1, lesson_context_final: 'in_lesson' }));
   const choices = buildRq1ChoiceRows({ rawSessions: current, schedules, analysisSessionRows: analysisRows, participants: participants.map(r => ({ ...r, targetCountry: r.assignedPartnerCountry })) });
   assert.ok(choices.length > 0 && choices.every(r => r.research_id !== 'R999992'));
+  assert.equal((await request('research-rq1/bundle.zip', undefined, '')).status, 401);
+  const bundle = await request('research-rq1/bundle.zip');
+  assert.equal(bundle.status, 200);
+  assert.equal(bundle.headers.get('Content-Type'), 'application/zip');
+  assert.equal(bundle.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(rq1PageTokens, ['', 'test-second-page']);
+  const archive = Buffer.from(await bundle.arrayBuffer());
+  const rq1Page = await readFile('public/research-rq1.html', 'utf8');
+  const validator = rq1Page.slice(rq1Page.indexOf('const rq1BundleEntries'), rq1Page.indexOf('async function downloadRq1Bundle'));
+  const assertZip = runInNewContext(validator + '\nassertCompleteRq1Bundle', { DataView, TextDecoder }) as (blob: Blob) => Promise<void>;
+  await assertZip(new Blob([archive]));
+  await assert.rejects(assertZip(new Blob([archive.subarray(0, -3)])), /RQ1_ZIP_INCOMPLETE/);
+  const members = new Map<string, string>();
+  let fileOffset = 0;
+  while (archive.readUInt32LE(fileOffset) === 0x04034b50) {
+    const nameStart = fileOffset + 30;
+    const nameEnd = nameStart + archive.readUInt16LE(fileOffset + 26);
+    const dataStart = nameEnd + archive.readUInt16LE(fileOffset + 28);
+    const dataEnd = dataStart + archive.readUInt32LE(fileOffset + 18);
+    members.set(archive.toString('utf8', nameStart, nameEnd), archive.toString('utf8', dataStart, dataEnd));
+    fileOffset = dataEnd;
+  }
+  assert.equal(members.size, 6);
+  assert.equal(JSON.parse(members.get('rq1_manifest.json')!).row_counts.persona_choices, 2);
+  assert.doesNotMatch(members.get('persona_choices.csv')!, /R999992/);
+  assert.equal(members.get('persona_choices.csv')!.slice(1), await (await request('research-rq1/persona_choices.csv')).text());
   const rq2 = buildRq2Candidates(current, schedules, { lessonOnly: false });
   assert.ok(rq2.length > 0 && rq2.every(r => r.researchId !== 'R999992'));
   for (const read of [getRq2Items, getRq3Items, getRq2ReliabilityCodes]) assert.deepEqual((await read('qa-run')).map(r => r.sequenceId).sort(), ['R999991', 'R999993']);

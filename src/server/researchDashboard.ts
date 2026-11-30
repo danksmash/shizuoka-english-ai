@@ -1,5 +1,9 @@
 import { AI_STUDENTS_MASTER_LIST, TARGET_20_AI_STUDENT_IDS } from '../data/curriculum';
-import { buildResearchDataSets } from './researchExport';
+import {
+  buildProjectedResearchAnalysisSessions,
+  buildResearchDataSets,
+  projectResearchAnalysisSession,
+} from './researchExport';
 import { assessResearchDuration, rateEligibleDurationSeconds } from './researchDurationQuality';
 import {
   buildResearchLessonContextDecisions,
@@ -297,7 +301,7 @@ function personaRows(): Row[] {
   }));
 }
 
-function exportStudyMetadata(row: Row): Row {
+function exportStudyMetadata(row: Row) {
   const classId = String(row.class_id || '');
   const explicitCondition = String(row.school_condition || '');
   const condition = explicitCondition === 'comparison' || explicitCondition === 'intervention'
@@ -310,6 +314,14 @@ function exportStudyMetadata(row: Row): Row {
     formal_study_participant: row.formal_study_participant ?? '',
     study_start_date: row.study_start_date ?? '',
   };
+}
+
+export function projectResearchAnalysisSessionPage(sessions: Record<string, any>[]) {
+  return sessions.filter(isResearchTargetSession).map(projectResearchAnalysisSession);
+}
+
+export function buildResearchAnalysisExportSessionRows(sessions: ReturnType<typeof projectResearchAnalysisSession>[]) {
+  return buildProjectedResearchAnalysisSessions(sessions).map((row) => ({ ...row, ...exportStudyMetadata(row) }));
 }
 
 function buildResearchExportDataSetsFromTechnical(raw: ReturnType<typeof buildResearchDataSets>): ExportDataSets {

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
+  buildResearchAnalysisExportSessionRows,
+  buildResearchExportDataSets,
+  projectResearchAnalysisSessionPage,
+} from '../src/server/researchDashboard';
+import {
   RQ1_ANALYSIS_SPEC,
   RQ1_CHOICE_HEADERS,
   buildRq1ChoiceRows,
@@ -81,6 +86,30 @@ const rawSessions = [
   session('s-p3-a', '2026-09-24', 'oliver_uk'),
   session('s-p3-b', '2026-09-25', 'oliver_uk'),
 ];
+
+// Older rows and page boundaries must produce the same RQ1 source fields as the full export.
+const paritySessions = [
+  ...rawSessions,
+  { ...session('s-no-start', '2026-09-18', 'emma_usa'), startedAt: '', gradeLevel: 6, studySiteId: '', schoolCondition: '' },
+  { ...session('s-blank-child', '2026-09-19', 'emma_usa', false),
+    history: [{ sender: 'child', englishText: '  ' }], schemaVersion: 2 },
+  { ...session('s-interrupted', '2026-09-20', 'emma_usa'), schemaVersion: 3, sessionStatus: 'interrupted',
+    systemEvents: [{ type: 'session_finish', value: 'timer' }, { type: 'session_finish', value: 'manual' }, { type: 'mic_error' }] },
+  ...Array.from({ length: 15 }, (_, index) => ({
+    ...session(`s-class-${index}`, '2026-09-21', 'emma_usa'),
+    researchId: `R-QA-CLASS${index}`, studentId: `qa-class-${index}`,
+  })),
+];
+const projectedRows = buildResearchAnalysisExportSessionRows([
+  ...projectResearchAnalysisSessionPage(paritySessions.slice(0, 9)),
+  ...projectResearchAnalysisSessionPage(paritySessions.slice(9)),
+]);
+const fullRows = buildResearchExportDataSets(paritySessions).sessions;
+assert.equal(projectedRows.length, fullRows.length);
+for (const [index, row] of projectedRows.entries()) {
+  assert.deepEqual(row, Object.fromEntries(Object.keys(row).map((key) => [key, fullRows[index][key]])));
+}
+assert.equal(projectedRows.find((row) => row.session_id === 's-p2-a')?.lesson_context_inferred, 'in_lesson');
 
 const analysisSessionRows = rawSessions.map((row, index) => ({
   session_id: row.sessionId,

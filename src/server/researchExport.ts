@@ -45,14 +45,15 @@ function sessionHistory(session: Record<string, any>): ChatMessage[] {
     : [];
 }
 
+const tokyoFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
 function tokyoParts(value: unknown) {
   const ms = timestampMs(value);
   if (!ms) return { date: '', time: '', valid: false };
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  });
-  const parts = Object.fromEntries(formatter.formatToParts(new Date(ms)).map((part) => [part.type, part.value]));
+  const parts = Object.fromEntries(tokyoFormatter.formatToParts(new Date(ms)).map((part) => [part.type, part.value]));
   return {
     date: `${parts.year}-${parts.month}-${parts.day}`,
     time: `${parts.hour}:${parts.minute}:${parts.second}`,
@@ -243,6 +244,73 @@ function commonFields(session: Record<string, any>, meta: ContextMeta) {
   };
 }
 
+function researchSessionOutcome(session: Record<string, any>, history: ChatMessage[], systemEvents: any[]) {
+  const sessionId = String(session.sessionId || '');
+  const childMessages = history.filter((message) => message.sender === 'child');
+  const hasReflection = Boolean(session.reflection && typeof session.reflection === 'object');
+  const hasFinish = systemEvents.some((event: any) => event?.type === 'session_finish');
+  const hasInterrupted = String(session.sessionStatus || '') === 'interrupted' || systemEvents.some((event: any) => event?.type === 'session_interrupted');
+  const schemaVersion = Number(session.schemaVersion || 0);
+  const dialogueCompleted = !hasInterrupted && (hasFinish || (Boolean(session.endedAt) && hasReflection) || (Boolean(session.endedAt) && schemaVersion < 3 && childMessages.length > 0));
+  const dataQuality = !sessionId || !session.researchId || history.length === 0 || childMessages.length === 0
+    ? 'missing_core'
+    : !dialogueCompleted ? 'interrupted' : !hasReflection ? 'missing_reflection' : 'complete';
+  const sessionStatus = hasInterrupted ? 'interrupted' : dialogueCompleted ? (hasReflection ? 'complete' : 'dialogue_complete') : 'in_progress_or_interrupted';
+  const finishEvent = [...systemEvents].reverse().find((event: any) => event?.type === 'session_finish');
+  const sessionFinishReason = hasFinish ? String(finishEvent?.value || 'unspecified') : '';
+  const micErrorCount = systemEvents.filter((event: any) => event?.type === 'mic_error').length;
+  return { dialogueCompleted, dataQuality, sessionStatus, sessionFinishReason, micErrorCount };
+}
+
+/** Keep only the session facts needed to calculate RQ1 after the source page is released. */
+export function projectResearchAnalysisSession(session: Record<string, any>) {
+  const history = sessionHistory(session);
+  const events = Array.isArray(session.systemEvents) ? session.systemEvents : [];
+  const outcome = researchSessionOutcome(session, history, events);
+  const persona = getPersonaResearchMetadata(String(session.personaId || session.aiStudentId || ''));
+  return {
+    sessionId: session.sessionId,
+    researchId: session.researchId,
+    classId: session.classId,
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    row: {
+      research_id: session.researchId || '',
+      site_id: session.studySiteId || '',
+      school_condition: session.schoolCondition || '',
+      formal_study_participant: session.formalStudyParticipant === true ? 1 : 0,
+      study_start_date: session.studyStartDate || '',
+      class_id: session.classId || '',
+      session_id: String(session.sessionId || ''),
+      grade_level: session.gradeLevel || gradeFromClassId(session.classId),
+      persona_id: session.personaId || persona.personaId,
+      persona_country: session.personaCountry || persona.country,
+      persona_gender: session.personaGender || persona.gender,
+      child_turn_count: history.filter((message) => message.sender === 'child' && message.englishText.trim()).length,
+      actual_duration_seconds: session.actualDurationSeconds || 0,
+      data_quality_flag: outcome.dataQuality,
+      session_status: outcome.sessionStatus,
+      session_finish_reason: outcome.sessionFinishReason,
+      mic_error_count: outcome.micErrorCount,
+    },
+  };
+}
+
+export function buildProjectedResearchAnalysisSessions(sessions: ReturnType<typeof projectResearchAnalysisSession>[]) {
+  const context = buildContextMeta(sessions);
+  const sequenceNumbers = sessionSequenceNumbers(sessions);
+  return sessions.map((session) => {
+    const meta = context.get(session.row.session_id);
+    return {
+      ...session.row,
+      local_date: meta?.localDate || '',
+      local_started_at: meta?.localStartedAt || '',
+      lesson_context_inferred: meta?.lessonContext || 'unknown',
+      lifetime_session_number: sequenceNumbers.get(session.row.session_id)?.lifetime || 0,
+    };
+  });
+}
+
 export function buildResearchDataSets(sessions: Record<string, any>[]) {
   const context = buildContextMeta(sessions);
   const previousDays = previousSessionDays(sessions);
@@ -263,20 +331,9 @@ export function buildResearchDataSets(sessions: Record<string, any>[]) {
     const history = sessionHistory(session);
     const communication = analyzeChildCommunication(history);
     const curriculum = curriculumMatches(history);
-    const childMessages = history.filter((message) => message.sender === 'child');
     const systemEvents = Array.isArray(session.systemEvents) ? session.systemEvents : [];
-    const hasReflection = Boolean(session.reflection && typeof session.reflection === 'object');
-    const hasFinish = systemEvents.some((event: any) => event?.type === 'session_finish');
-    const hasInterrupted = String(session.sessionStatus || '') === 'interrupted' || systemEvents.some((event: any) => event?.type === 'session_interrupted');
-    const schemaVersion = Number(session.schemaVersion || 0);
-    const dialogueCompleted = !hasInterrupted && (hasFinish || (Boolean(session.endedAt) && hasReflection) || (Boolean(session.endedAt) && schemaVersion < 3 && childMessages.length > 0));
-    const dataQuality = !sessionId || !session.researchId || history.length === 0 || childMessages.length === 0
-      ? 'missing_core'
-      : !dialogueCompleted ? 'interrupted' : !hasReflection ? 'missing_reflection' : 'complete';
-    const sessionStatus = hasInterrupted ? 'interrupted' : dialogueCompleted ? (hasReflection ? 'complete' : 'dialogue_complete') : 'in_progress_or_interrupted';
-    const finishEvent = [...systemEvents].reverse().find((event: any) => event?.type === 'session_finish');
-    const sessionFinishReason = hasFinish ? String(finishEvent?.value || 'unspecified') : '';
-    const micErrorCount = systemEvents.filter((event: any) => event?.type === 'mic_error').length;
+    const { dialogueCompleted, dataQuality, sessionStatus, sessionFinishReason, micErrorCount } =
+      researchSessionOutcome(session, history, systemEvents);
     const persona = getPersonaResearchMetadata(String(session.personaId || session.aiStudentId || ''));
     const durationAssessment = assessResearchDuration(session);
     const ttsTelemetryVersion = String(session.ttsTelemetryVersion || '');
