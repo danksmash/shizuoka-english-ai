@@ -172,11 +172,11 @@ export async function patchDocumentField(
 
 export async function patchDocumentsBatch(
   collection: string,
-  documents: Array<{ id: string; data: Record<string, unknown> }>,
+  documents: Array<{ id: string; data: Record<string, unknown>; expectedUpdateTime?: string; createOnly?: boolean }>,
 ): Promise<void> {
   if (!documents.length) return;
   if (documents.length > 500) throw new Error('FIRESTORE_BATCH_TOO_LARGE');
-  const writes = documents.map(({ id, data }) => {
+  const writes = documents.map(({ id, data, expectedUpdateTime, createOnly }) => {
     const entries = Object.entries(data).filter(([, value]) => value !== undefined);
     if (!entries.length) throw new Error('FIRESTORE_BATCH_PATCH_EMPTY');
     return {
@@ -187,13 +187,18 @@ export async function patchDocumentsBatch(
       updateMask: {
         fieldPaths: entries.map(([key]) => key),
       },
+      ...(expectedUpdateTime ? { currentDocument: { updateTime: expectedUpdateTime } } : createOnly ? { currentDocument: { exists: false } } : {}),
     };
   });
   const response = await firestoreFetch(':commit', {
     method: 'POST',
     body: JSON.stringify({ writes }),
   });
-  if (!response.ok) throw new Error(`FIRESTORE_BATCH_PATCH_${response.status}:${(await response.text()).slice(0, 500)}`);
+  if ((response.status === 400 || response.status === 409) && documents.some((row) => row.expectedUpdateTime)) {
+    const failure = await response.json() as { error?: { status?: string } };
+    if (['FAILED_PRECONDITION', 'ABORTED'].includes(failure.error?.status || '')) throw new Error('RESEARCH_PARTICIPANT_REVISION_CONFLICT');
+  }
+  if (!response.ok) throw new Error(`FIRESTORE_BATCH_PATCH_${response.status}`);
 }
 
 export async function deleteDocumentField(collection: string, id: string, fieldPath: string): Promise<void> {
@@ -298,7 +303,7 @@ export async function queryCollectionFieldsByStringRange(
   return runStructuredQuery(structuredQuery, 'FIRESTORE_PROJECTED_RANGE_QUERY');
 }
 
-export async function listCollection(collection: string, pageSize = 200): Promise<Record<string, any>[]> {
+export async function listCollection(collection: string, pageSize = 200, includeVersions = false): Promise<Record<string, any>[]> {
   const safePageSize = Math.max(1, Math.min(1000, pageSize));
   const rows: Record<string, any>[] = [];
   let pageToken = '';
@@ -306,8 +311,8 @@ export async function listCollection(collection: string, pageSize = 200): Promis
     const suffix = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
     const response = await firestoreFetch(`/${encodeURIComponent(collection)}?pageSize=${safePageSize}${suffix}`);
     if (!response.ok) throw new Error(`FIRESTORE_LIST_${response.status}:${(await response.text()).slice(0, 500)}`);
-    const data = await response.json() as { documents?: Array<{ fields?: Record<string, any>; name?: string }>; nextPageToken?: string };
-    rows.push(...(data.documents || []).map((doc) => ({ ...fromFirestoreFields(doc.fields || {}), _name: doc.name })));
+    const data = await response.json() as { documents?: Array<{ fields?: Record<string, any>; name?: string; updateTime?: string }>; nextPageToken?: string };
+    rows.push(...(data.documents || []).map((doc) => ({ ...fromFirestoreFields(doc.fields || {}), _name: doc.name, ...(includeVersions ? { _updateTime: doc.updateTime } : {}) })));
     pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
   } while (pageToken);
   return rows;

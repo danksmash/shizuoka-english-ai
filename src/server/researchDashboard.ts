@@ -397,7 +397,7 @@ export function researchDataScopeForRow(row: Record<string, unknown>): ResearchD
   if (storedClass === '予備') return 'reserve';
   if (storedClass === '5-PB' || storedClass === '6-PB') return PILOT_B_OFFICIAL_DATES.has(localDate) ? 'pilot_b' : 'test';
   if (formal && condition === 'comparison') return (!studyStartDate || localDate >= studyStartDate) ? 'main' : 'test';
-  if (/^[56]-[123]$/.test(storedClass)) return localDate >= MAIN_RESEARCH_START_DATE ? 'main' : 'test';
+  if (formal && /^[56]-[123]$/.test(storedClass)) return localDate >= MAIN_RESEARCH_START_DATE ? 'main' : 'test';
   return 'test';
 }
 function dataScopeMatches(row: Row, scope: string): boolean {

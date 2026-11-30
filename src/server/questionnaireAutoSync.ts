@@ -207,7 +207,7 @@ async function persistCanonicalQuestionnaire(
 
   const student = await resolveStudentByCode(code);
   if (!student) throw new Error('LEARNING_CODE_NOT_FOUND');
-  const preBeforeFormal = !student.formalStudyParticipant
+  const preBeforeFormal = !student.studyParticipationExplicitlyExcluded && !student.formalStudyParticipant
     && comparisonPreBeforeFormalAllowed(wave, student.classId, student.active);
   if (!student.formalStudyParticipant && !preBeforeFormal) throw new Error('NOT_FORMAL_STUDY1_PARTICIPANT');
 

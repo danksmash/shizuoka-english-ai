@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { ReflectionAnswers, ResearchSystemEvent, calculateCanonicalStats, isAIStudentId, maskHistoryForStorage } from '../dataContract';
 import type { AIStudentId, ChatMessage, DialogueDurationMinutes, DialogueTopic, PersonaLabelCondition, VisualVocabularyItem } from '../types';
 import { getPersonaResearchMetadata } from '../data/personaResearch';
-import { createDocumentIfAbsent, getDocument, listCollection, patchDocumentField, queryCollection, queryCollectionByStringRange, queryCollectionFieldsByStringRange, queryCollectionLatest, setDocument } from './firestore';
+import { createDocumentIfAbsent, getDocument, listCollection, patchDocumentField, patchDocumentsBatch, queryCollection, queryCollectionByStringRange, queryCollectionFieldsByStringRange, queryCollectionLatest, setDocument } from './firestore';
 import { resolveTtsRuntimeMetadata } from './ttsRuntimeMetadata';
 import { isSupportedResearchIdFormat } from './researchIdFormat';
 import {
@@ -19,6 +19,8 @@ import {
   type SchoolCondition,
   type StudySiteId,
 } from './studyParticipantMetadata';
+
+import { planStudyParticipantUpdates, studyParticipantRevision } from './studyParticipantUpdates';
 
 const STUDENT_COLLECTION = 'students';
 const SESSION_COLLECTION = 'sessions';
@@ -63,6 +65,10 @@ export type ResearchStudyMetadataUpdateInput = {
   schoolCondition?: unknown;
   studyGradeLevel?: unknown;
   studyStartDate?: unknown;
+  reasonCode?: unknown;
+  confirmedResearchId?: unknown;
+  expectedClassId?: unknown;
+  expectedRevision?: unknown;
 };
 
 function retentionDays(): number {
@@ -77,7 +83,7 @@ export function learningCodeKey(code: string): string {
 }
 function documentId(record: Record<string, any>): string { return String(record._name || '').split('/').pop() || ''; }
 function withoutInternal(record: Record<string, any>): Record<string, unknown> {
-  const { _name, ...rest } = record;
+  const { _name, _updateTime, ...rest } = record;
   return rest;
 }
 function normalizeClassId(value: unknown): string {
@@ -141,6 +147,7 @@ export async function resolveStudentByCode(code: string): Promise<{
   schoolCondition: SchoolCondition | '';
   gradeLevel: 5 | 6 | '';
   studyStartDate: string;
+  studyParticipationExplicitlyExcluded: boolean;
   assignedPartnerId: string;
   assignedPartnerCountry: string;
   assignmentAnnouncedAt: string;
@@ -153,7 +160,7 @@ export async function resolveStudentByCode(code: string): Promise<{
   const researchId = typeof doc.researchId === 'string' ? doc.researchId : '';
   if (!studentId || !researchId) return null;
   if (String(doc.learningId || '') !== learningId) {
-    await setDocument(STUDENT_COLLECTION, key, { ...withoutInternal(doc), learningId, updatedAt: new Date().toISOString() });
+    await patchDocumentsBatch(STUDENT_COLLECTION, [{ id: key, data: { learningId, updatedAt: new Date().toISOString() } }]);
   }
   const classId = normalizeClassId(doc.classId);
   const attendanceNumber = normalizeAttendanceNumber(doc.attendanceNumber);
@@ -170,6 +177,7 @@ export async function resolveStudentByCode(code: string): Promise<{
     schoolCondition: study.schoolCondition,
     gradeLevel: study.gradeLevel,
     studyStartDate: study.studyStartDate,
+    studyParticipationExplicitlyExcluded: doc.formalStudyParticipant === false,
     ...researchAssignmentFromRecord(doc),
   };
 }
@@ -243,8 +251,12 @@ export async function getStudentRecordsForManagement(): Promise<Array<{
   schoolCondition: SchoolCondition | '';
   gradeLevel: 5 | 6 | '';
   studyStartDate: string;
+  participationDecision?: string;
+  participationReasonCode?: string;
+  participationRevision?: string;
+  participationHistory?: Record<string, any>[];
 }>> {
-  const records = await listCollection(STUDENT_COLLECTION, 1000);
+  const records = await listCollection(STUDENT_COLLECTION, 1000, true);
   const grouped = new Map<string, Record<string, any>[]>();
   for (const record of records) {
     const sid = typeof record.studentId === 'string' ? record.studentId : '';
@@ -255,6 +267,7 @@ export async function getStudentRecordsForManagement(): Promise<Array<{
     studentId: string; researchId: string; learningId: string; classId: string; attendanceNumber: number | ''; active: boolean;
     createdAt: string; updatedAt: string; assignedPartnerId: string; assignedPartnerCountry: string; assignmentAnnouncedAt: string;
     formalStudyParticipant: boolean; studySiteId: StudySiteId | ''; schoolCondition: SchoolCondition | ''; gradeLevel: 5 | 6 | ''; studyStartDate: string;
+    participationDecision?: string; participationReasonCode?: string; participationRevision?: string; participationHistory?: Record<string, any>[];
   }> = [];
   for (const [studentId, list] of grouped.entries()) {
     const sorted = list.slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
@@ -281,77 +294,19 @@ export async function getStudentRecordsForManagement(): Promise<Array<{
       schoolCondition: study.schoolCondition,
       gradeLevel: study.gradeLevel,
       studyStartDate: study.studyStartDate,
+      participationDecision: activeRecord.formalStudyParticipant === false ? 'excluded' : activeRecord.formalStudyParticipant === true ? 'included' : study.formalStudyParticipant ? 'legacy' : 'unconfirmed',
+      participationReasonCode: String(activeRecord.studyParticipationReasonCode || ''),
+      participationRevision: studyParticipantRevision(list),
+      participationHistory: Array.isArray(activeRecord.researchStudyMetadataHistory) ? activeRecord.researchStudyMetadataHistory : [],
     });
   }
   return result.sort((a, b) => a.classId.localeCompare(b.classId, 'ja') || (Number(a.attendanceNumber || 999) - Number(b.attendanceNumber || 999)) || a.learningId.localeCompare(b.learningId));
 }
 
-export async function updateStudentStudyMetadata(
-  inputs: ResearchStudyMetadataUpdateInput[],
-  updatedBy: string,
-): Promise<Array<{ researchId: string; changed: boolean; formalStudyParticipant: boolean; studySiteId: StudySiteId; schoolCondition: SchoolCondition; studyGradeLevel: 5 | 6; studyStartDate: string }>> {
-  if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 250) throw new Error('INVALID_RESEARCH_STUDY_METADATA_BATCH');
-  const allRecords = await listCollection(STUDENT_COLLECTION, 1000);
-  const byResearchId = new Map<string, Record<string, any>[]>();
-  for (const record of allRecords) {
-    const researchId = String(record.researchId || '').trim().toUpperCase();
-    if (!researchId) continue;
-    const list = byResearchId.get(researchId) || [];
-    list.push(record);
-    byResearchId.set(researchId, list);
-  }
-
-  const now = new Date().toISOString();
-  const actor = String(updatedBy || 'researcher').slice(0, 100);
-  const results = [];
-  for (const input of inputs) {
-    const researchId = typeof input?.researchId === 'string' ? input.researchId.trim().toUpperCase() : '';
-    if (!isSupportedResearchIdFormat(researchId)) throw new Error('INVALID_RESEARCH_ID');
-    if (input.formalStudyParticipant !== true) throw new Error('FORMAL_STUDY_PARTICIPANT_REQUIRED');
-    const studySiteId = normalizeStudySiteId(input.studySiteId);
-    const schoolCondition = normalizeSchoolCondition(input.schoolCondition);
-    const studyGradeLevel = normalizeStudyGradeLevel(input.studyGradeLevel);
-    const studyStartDate = normalizeStudyStartDate(input.studyStartDate);
-    if (!studySiteId || !schoolCondition || !studyGradeLevel) throw new Error('INVALID_RESEARCH_STUDY_METADATA');
-    if (schoolCondition === 'comparison' && studySiteId !== 'site_b') throw new Error('COMPARISON_SITE_MISMATCH');
-    if (schoolCondition === 'intervention' && studySiteId !== 'site_a') throw new Error('INTERVENTION_SITE_MISMATCH');
-    const records = byResearchId.get(researchId) || [];
-    if (!records.length) throw new Error('RESEARCH_PARTICIPANT_NOT_FOUND');
-    let changed = false;
-    for (const record of records) {
-      const id = documentId(record);
-      if (!id) continue;
-      const current = researchStudyMetadataFromRecord(record, {
-        studentId: String(record.studentId || ''),
-        classId: normalizeClassId(record.classId),
-        attendanceNumber: normalizeAttendanceNumber(record.attendanceNumber),
-      });
-      const differs = !current.formalStudyParticipant
-        || current.studySiteId !== studySiteId
-        || current.schoolCondition !== schoolCondition
-        || current.gradeLevel !== studyGradeLevel
-        || current.studyStartDate !== studyStartDate;
-      if (!differs) continue;
-      changed = true;
-      const history = Array.isArray(record.researchStudyMetadataHistory) ? record.researchStudyMetadataHistory.slice(-99) : [];
-      await setDocument(STUDENT_COLLECTION, id, {
-        ...withoutInternal(record),
-        formalStudyParticipant: true,
-        studySiteId,
-        schoolCondition,
-        studyGradeLevel,
-        ...(studyStartDate ? { studyStartDate } : {}),
-        researchStudyMetadataHistory: [...history, {
-          previous: current,
-          next: { formalStudyParticipant: true, studySiteId, schoolCondition, gradeLevel: studyGradeLevel, studyStartDate },
-          updatedAt: now,
-          updatedBy: actor,
-        }],
-        updatedAt: now,
-      });
-    }
-    results.push({ researchId, changed, formalStudyParticipant: true, studySiteId, schoolCondition, studyGradeLevel, studyStartDate });
-  }
+export async function updateStudentStudyMetadata(inputs: ResearchStudyMetadataUpdateInput[], updatedBy: string) {
+  const records = await listCollection(STUDENT_COLLECTION, 1000, true);
+  const { writes, results } = planStudyParticipantUpdates(inputs, records, updatedBy);
+  await patchDocumentsBatch(STUDENT_COLLECTION, writes);
   return results;
 }
 
@@ -422,14 +377,13 @@ export async function updateStudentResearchAssignments(
         const id = documentId(record);
         if (!id) continue;
         const history = Array.isArray(record.researchAssignmentHistory) ? record.researchAssignmentHistory.slice(-99) : [];
-        await setDocument(STUDENT_COLLECTION, id, {
-          ...withoutInternal(record),
+        await patchDocumentsBatch(STUDENT_COLLECTION, [{ id, data: {
           assignedPartnerId: input.assignedPartnerId,
           assignedPartnerCountry: input.assignedPartnerCountry,
           assignmentAnnouncedAt: input.assignmentAnnouncedAt,
           researchAssignmentHistory: [...history, historyEvent],
           updatedAt: now,
-        });
+        } }]);
       }
     }
     results.push({
@@ -449,7 +403,7 @@ export async function setStudentActive(studentId: string, active: boolean): Prom
   if (!active) {
     for (const record of records) {
       const id = documentId(record); if (!id) continue;
-      await setDocument(STUDENT_COLLECTION, id, { ...withoutInternal(record), active: false, updatedAt: new Date().toISOString() });
+      await patchDocumentsBatch(STUDENT_COLLECTION, [{ id, data: { active: false, updatedAt: new Date().toISOString() } }]);
     }
     return;
   }
@@ -458,7 +412,7 @@ export async function setStudentActive(studentId: string, active: boolean): Prom
   if (!latestId) throw new Error('STUDENT_DOCUMENT_ID_MISSING');
   for (const record of records) {
     const id = documentId(record); if (!id) continue;
-    await setDocument(STUDENT_COLLECTION, id, { ...withoutInternal(record), active: id === latestId, updatedAt: new Date().toISOString() });
+    await patchDocumentsBatch(STUDENT_COLLECTION, [{ id, data: { active: id === latestId, updatedAt: new Date().toISOString() } }]);
   }
 }
 
@@ -472,29 +426,31 @@ export async function updateStudentClass(studentId: string, classId: string, att
   for (const record of records) {
     const id = documentId(record);
     if (!id) continue;
-    await setDocument(STUDENT_COLLECTION, id, { ...withoutInternal(record), classId: cid, ...(attendance !== '' ? { attendanceNumber: attendance } : {}), updatedAt: now });
+    await patchDocumentsBatch(STUDENT_COLLECTION, [{ id, data: { classId: cid, ...(attendance !== '' ? { attendanceNumber: attendance } : {}), updatedAt: now } }]);
   }
 }
 export async function reissueStudentCode(studentId: string, newCode: string): Promise<{ studentId: string; researchId: string; classId: string; teacherStudentId: string; learningId: string; attendanceNumber: number | '' }> {
-  const records = (await listCollection(STUDENT_COLLECTION, 1000)).filter((row) => row.studentId === studentId);
+  const records = (await listCollection(STUDENT_COLLECTION, 1000, true)).filter((row) => row.studentId === studentId);
   if (!records.length) throw new Error('STUDENT_NOT_FOUND');
-  if (await getDocument(STUDENT_COLLECTION, learningCodeKey(newCode))) throw new Error('LEARNING_CODE_ALREADY_EXISTS');
-  const latest = records.slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0];
-  const tid = validTeacherStudentId(latest.teacherStudentId);
-  const created = await createStudentCode(
-    newCode,
-    studentId,
-    String(latest.researchId || ''),
-    normalizeClassId(latest.classId),
-    tid,
-    latest.attendanceNumber,
-    researchAssignmentFromRecord(latest),
-  );
-  for (const record of records) {
-    const id = documentId(record); if (!id) continue;
-    await setDocument(STUDENT_COLLECTION, id, { ...withoutInternal(record), teacherStudentId: tid, active: false, updatedAt: new Date().toISOString() });
-  }
-  return created;
+  const learningId = newCode.trim().toUpperCase();
+  const key = learningCodeKey(learningId);
+  if (await getDocument(STUDENT_COLLECTION, key)) throw new Error('LEARNING_CODE_ALREADY_EXISTS');
+  const sorted = records.slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  const latest = sorted.find((row) => row.active !== false) || sorted[0];
+  const teacherStudentId = validTeacherStudentId(latest.teacherStudentId);
+  const now = new Date().toISOString();
+  // Reissuing a learning code must preserve the explicit decision and its full
+  // history. The new code and old-code deactivation commit together; concurrent
+  // participation changes cause a conflict rather than reviving legacy consent.
+  await patchDocumentsBatch(STUDENT_COLLECTION, [
+    { id: key, createOnly: true, data: { ...withoutInternal(latest), learningId, active: true, teacherStudentId, createdAt: now, updatedAt: now } },
+    ...records.map((row) => {
+      if (!row._updateTime) throw new Error('RESEARCH_PARTICIPANT_VERSION_REQUIRED');
+      return { id: documentId(row), expectedUpdateTime: String(row._updateTime), data: { active: false, teacherStudentId, updatedAt: now } };
+    }),
+  ]);
+  return { studentId, researchId: String(latest.researchId || ''), classId: normalizeClassId(latest.classId),
+    teacherStudentId, learningId, attendanceNumber: normalizeAttendanceNumber(latest.attendanceNumber) };
 }
 
 function academicYearForLocalDate(localDate: string): number {

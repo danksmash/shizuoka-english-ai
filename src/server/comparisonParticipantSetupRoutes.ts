@@ -233,6 +233,7 @@ router.post('/comparison-participants/activate-reserve', requireManagementRole([
     const reserve = (await getStudentRecordsForManagement())
       .find((student) => student.classId === reserveId && Number(student.attendanceNumber) === attendanceNumber);
     if (!reserve) return res.status(404).json({ success: false, error: 'COMPARISON_RESERVE_NOT_FOUND' });
+    if (reserve.participationDecision === 'excluded') return res.status(409).json({ success: false, error: 'RESEARCH_PARTICIPANT_CONFIRMATION_REQUIRED' });
     await updateStudentClass(reserve.studentId, classId, attendanceNumber);
     await setStudentActive(reserve.studentId, true);
     const [result] = await updateStudentStudyMetadata([{

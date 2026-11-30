@@ -82,8 +82,9 @@ async function activeRun(runId: string) {
 }
 async function baseData() {
   const [sessions, schedules] = await Promise.all([getAllSessionsForManagement(), getAllStudySchedules()]);
-  const analysisSessions = await buildAnalysisSessionRows(sessions, schedules);
-  const candidates = buildRq3Candidates(sessions, schedules, analysisSessions);
+  const formalSessions = sessions.filter((session) => session.formalStudyParticipant === true);
+  const analysisSessions = await buildAnalysisSessionRows(formalSessions, schedules);
+  const candidates = buildRq3Candidates(formalSessions, schedules, analysisSessions);
   return { sessions, schedules, analysisSessions, candidates };
 }
 function candidateCounts(candidates: Record<string, any>[]) {

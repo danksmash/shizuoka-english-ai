@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { createDocumentIfAbsent, listCollection } from './firestore';
-import { resolveStudentByCode } from './persistence';
+import { filterFormalStudyParticipantRecords } from './studyParticipantMetadata';
+import { getStudentRecordsForManagement, resolveStudentByCode } from './persistence';
 
 export type QuestionnaireWave = 'pre_app' | 'mid_pre_reveal' | 'post_pre_exchange';
 export const QUESTIONNAIRE_WAVES: QuestionnaireWave[] = ['pre_app', 'mid_pre_reveal', 'post_pre_exchange'];
@@ -269,7 +270,7 @@ const QUESTIONNAIRE_READ_CACHE_MS = 2_000;
 let questionnaireReadCache: { records: QuestionnaireRecord[]; expiresAt: number } | null = null;
 let questionnaireReadInFlight: Promise<QuestionnaireRecord[]> | null = null;
 
-export async function getAllQuestionnaireRecords(): Promise<QuestionnaireRecord[]> {
+async function getStoredQuestionnaireRecords(): Promise<QuestionnaireRecord[]> {
   const now = Date.now();
   if (questionnaireReadCache && now < questionnaireReadCache.expiresAt) return questionnaireReadCache.records;
   if (questionnaireReadInFlight) return questionnaireReadInFlight;
@@ -285,6 +286,11 @@ export async function getAllQuestionnaireRecords(): Promise<QuestionnaireRecord[
   } finally {
     if (questionnaireReadInFlight === pending) questionnaireReadInFlight = null;
   }
+}
+
+export async function getAllQuestionnaireRecords(): Promise<QuestionnaireRecord[]> {
+  const [records, students] = await Promise.all([getStoredQuestionnaireRecords(), getStudentRecordsForManagement()]);
+  return filterFormalStudyParticipantRecords(records, students);
 }
 
 function mean(xs: number[]): number { return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN; }

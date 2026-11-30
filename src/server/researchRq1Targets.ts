@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { AI_STUDENTS_MASTER_LIST, TARGET_20_AI_STUDENT_IDS } from '../data/curriculum';
 import { getDocument, listCollection, setDocument } from './firestore';
+import { isFormalStudyParticipant } from './studyParticipantMetadata';
 import { getStudentRecordsForManagement } from './persistence';
 import {
   RQ1_COMPARISON_ALLOCATION_ALGORITHM_VERSION,
@@ -176,10 +177,9 @@ export async function getRq1TargetMappings(): Promise<Rq1TargetMapping[]> {
   return rows.map(cleanMapping).filter((row): row is Rq1TargetMapping => Boolean(row));
 }
 
-export async function getRq1FormalParticipants() {
-  const rows = await getStudentRecordsForManagement();
+export function rq1FormalParticipantsFromStudents(rows: Awaited<ReturnType<typeof getStudentRecordsForManagement>>) {
   return rows
-    .filter((row) => row.active && row.formalStudyParticipant && (row.schoolCondition === 'intervention' || row.schoolCondition === 'comparison'))
+    .filter((row) => isFormalStudyParticipant(row) && (row.schoolCondition === 'intervention' || row.schoolCondition === 'comparison'))
     .map((row) => ({
       researchId: String(row.researchId || '').trim().toUpperCase(),
       siteId: String(row.studySiteId || ''),
@@ -192,12 +192,61 @@ export async function getRq1FormalParticipants() {
     .sort((a, b) => a.schoolCondition.localeCompare(b.schoolCondition) || a.classId.localeCompare(b.classId, 'ja') || a.researchId.localeCompare(b.researchId));
 }
 
+export async function getRq1FormalParticipants() {
+  return rq1FormalParticipantsFromStudents(await getStudentRecordsForManagement());
+}
+
+export function buildRq1ParticipationPreflight(students: Awaited<ReturnType<typeof getStudentRecordsForManagement>>) {
+  const formal = students.filter(isFormalStudyParticipant);
+  const issues = formal.flatMap((row) => {
+    const reasons: string[] = [];
+    if (!row.researchId) reasons.push('research_id_missing');
+    if (row.gradeLevel !== 5 && row.gradeLevel !== 6) reasons.push('grade_missing');
+    if (!row.studySiteId || !row.schoolCondition) reasons.push('study_metadata_missing');
+    if (!(row.schoolCondition === 'comparison' ? /^[56]-C[1-9]$/ : /^[56]-[123]$/).test(row.classId)) reasons.push('study_class_mismatch');
+    if (Number(row.classId[0]) !== row.gradeLevel) reasons.push('grade_class_mismatch');
+    if (row.schoolCondition === 'intervention' && !canonicalRq1Country(row.assignedPartnerCountry)) {
+      reasons.push(String(row.assignedPartnerCountry || '').trim() ? 'country_unrecognized' : 'country_blank');
+    }
+    return reasons.map((reason) => ({ reason, researchId: row.researchId, classId: row.classId, gradeLevel: row.gradeLevel,
+      rawAssignedPartnerCountry: row.assignedPartnerCountry, canonicalCountry: canonicalRq1Country(row.assignedPartnerCountry) }));
+  });
+  for (const grade of [5, 6]) {
+    if (formal.some((row) => row.schoolCondition === 'comparison' && row.gradeLevel === grade)
+      && !formal.some((row) => row.schoolCondition === 'intervention' && row.gradeLevel === grade)) {
+      issues.push({ reason: 'matching_intervention_grade_missing', researchId: '', classId: '', gradeLevel: grade as 5 | 6,
+        rawAssignedPartnerCountry: '', canonicalCountry: '' });
+    }
+  }
+  const gradeDistributions = ([5, 6] as const).map((gradeLevel) => {
+    const rows = formal.filter((row) => row.gradeLevel === gradeLevel);
+    const intervention = rows.filter((row) => row.schoolCondition === 'intervention');
+    const countryCounts: Record<string, number> = {};
+    for (const row of intervention) {
+      const country = canonicalRq1Country(row.assignedPartnerCountry);
+      if (country) countryCounts[country] = (countryCounts[country] || 0) + 1;
+    }
+    return { gradeLevel, interventionN: intervention.length, comparisonN: rows.filter((row) => row.schoolCondition === 'comparison').length,
+      missingCountryN: intervention.filter((row) => !canonicalRq1Country(row.assignedPartnerCountry)).length, countryCounts };
+  });
+  const excluded = students.filter((row) => row.participationDecision === 'excluded').map((row) => ({
+    researchId: row.researchId, classId: row.classId, reasonCode: row.participationReasonCode,
+  }));
+  const reasonCounts = Object.fromEntries([...new Set(issues.map((row) => row.reason))].map((reason) => [reason, issues.filter((row) => row.reason === reason).length]));
+  return { ready: issues.length === 0 && formal.some((row) => row.schoolCondition === 'intervention') && formal.some((row) => row.schoolCondition === 'comparison'),
+    registeredCount: students.length, formalCount: formal.length, excludedCount: excluded.length,
+    issueCount: issues.length, affectedParticipantCount: new Set(issues.map((row) => row.researchId).filter(Boolean)).size,
+    reasonCounts, issues, excluded, gradeDistributions };
+}
+
 export async function getRq1TargetStatus() {
-  const [config, mappings, participants] = await Promise.all([
+  const [config, mappings, students] = await Promise.all([
     getRq1TargetConfig(),
     getRq1TargetMappings(),
-    getRq1FormalParticipants(),
+    getStudentRecordsForManagement(),
   ]);
+  const participants = rq1FormalParticipantsFromStudents(students);
+  const preflight = buildRq1ParticipationPreflight(students);
   const byResearchId = new Map(mappings.map((row) => [row.researchId, row]));
   const rows = participants.map((participant) => {
     const mapping = byResearchId.get(participant.researchId) || null;
@@ -256,6 +305,7 @@ export async function getRq1TargetStatus() {
     config,
     countries: RQ1_COUNTRY_OPTIONS,
     participants: rows,
+    preflight,
     counts: {
       participants: rows.length,
       intervention: conditionCounts.intervention,
@@ -345,7 +395,13 @@ async function saveConfig(next: Rq1TargetConfig) {
 
 export async function initializeRq1InterventionTargets(updatedBy: string) {
   const config = await assertDraftConfig();
-  const participants = await getRq1FormalParticipants();
+  const students = await getStudentRecordsForManagement();
+  const preflight = buildRq1ParticipationPreflight(students);
+  if (preflight.issues.length) {
+    const error = new Error(preflight.issues.some((row) => row.reason.startsWith('country_')) ? 'RQ1_INTERVENTION_ASSIGNMENTS_INCOMPLETE' : 'RQ1_PARTICIPATION_PREFLIGHT_FAILED');
+    throw Object.assign(error, { preflight });
+  }
+  const participants = rq1FormalParticipantsFromStudents(students);
   const inputHash = buildRq1AllocationInputHash(participants);
   const reusableAllocation = config.allocationInputHash === inputHash
     && config.allocationAlgorithmVersion === RQ1_COMPARISON_ALLOCATION_ALGORITHM_VERSION

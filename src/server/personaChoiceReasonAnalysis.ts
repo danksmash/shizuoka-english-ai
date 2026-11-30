@@ -1,3 +1,5 @@
+import { getStudentRecordsForManagement } from './persistence';
+import { filterFormalStudyParticipantRecords } from './studyParticipantMetadata';
 import { listCollectionFields } from './firestore';
 import { PERSONA_CHOICE_REASONS_COLLECTION } from './questionnaireAutoSync';
 
@@ -79,7 +81,7 @@ export async function getPersonaChoiceReasonRecords(): Promise<PersonaChoiceReas
     'surveyDate', 'submittedAt', 'initialReasons', 'finalReasons', 'comment', 'dataQualityFlag',
   ];
   const records = await listCollectionFields(PERSONA_CHOICE_REASONS_COLLECTION, fields);
-  return records.map(normalize);
+  return filterFormalStudyParticipantRecords(records.map(normalize), await getStudentRecordsForManagement());
 }
 
 export function buildPersonaChoiceReasonAnalysis(records: PersonaChoiceReasonRecord[]): PersonaChoiceReasonAnalysis {

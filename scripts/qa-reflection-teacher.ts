@@ -38,7 +38,7 @@ for (const [classId, scope] of [['5-1','main'],['6-PB','pilot_b'],['テスト','
   assert(reflectionDataScopeForClassId(classId) === scope, `Reflection scope mismatch for ${classId}`);
 }
 assert(researchDataScopeForRow({ class_id: '5-1', local_date: '2026-09-09' }) === 'test', 'Pre-study ordinary class must be research test scope');
-assert(researchDataScopeForRow({ class_id: '5-1', local_date: '2026-09-17' }) === 'main', 'Ordinary class becomes research main on study start date');
+assert(researchDataScopeForRow({ class_id: '5-1', local_date: '2026-09-17', formal_study_participant: 1 }) === 'main', 'Confirmed participant becomes research main on study start date');
 assert(researchDataScopeForRow({ class_id: '6-PB', local_date: '2026-09-09' }) === 'pilot_b', 'Official Pilot B date must remain pilot scope');
 assert(researchDataScopeForRow({ class_id: 'テスト', local_date: '2026-09-17' }) === 'test', 'Explicit test class must remain test scope');
 assert(researchDataScopeForRow({ class_id: '予備', local_date: '2026-09-17' }) === 'reserve', 'Reserve class must remain reserve scope');

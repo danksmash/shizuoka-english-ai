@@ -97,7 +97,7 @@ const context: any = {
     const isLessonCsv = url.includes('/api/management/research.csv') && url.includes('dataset=lesson_reflections');
     return {
       ok:true,status:200,
-      json:async() => url.includes('/api/health') ? {appVersion:'1.0.7',build:'test'} : sample,
+      json:async() => url.includes('/study-participants/revision') ? {rosterRevision:'roster-v1'} : url.includes('/api/health') ? {appVersion:'1.0.7',build:'test'} : sample,
       text:async() => isLessonCsv ? lessonCsv : '',
       blob:async() => url.includes('research.bundle.zip') ? new Blob([zipEocd]) : new Blob(['test']),
       headers:{get:() => null},
@@ -232,7 +232,7 @@ assert.ok(pageSource.includes('AI対話ふりかえりグラフは'));
 assert.ok(pageSource.includes('lesson_reflections.csv として別に保持'));
 assert.ok(pageSource.includes('AI対話ふりかえり平均（累積総セッション平均・4件法）'));
 assert.ok(pageSource.includes('1分あたり平均発話語数（累積総セッション平均・日別）'));
-assert.ok(pageSource.includes("research-dashboard-session-v2:"));
+assert.ok(pageSource.includes("research-dashboard-session-v3:"));
 assert.ok(pageSource.includes('.reflection-axis-label{font-size:18px'));
 assert.equal(pageSource.includes('振り返り平均値（1/3/5）'),false,'obsolete 1/3/5 chart title must not return');
 for (const id of ['filterBtn','resetBtn','refreshBtn','bundleBtn','logoutBtn']) assert.ok(pageSource.includes(`id="${id}"`), `button missing ${id}`);
@@ -288,6 +288,7 @@ assert.equal(dashboardFetchCount(),beforeChangeFetches,'changing a filter must n
 assert.ok(element('dashboardStatus').textContent.includes('「絞り込む」を押すまで再集計しません'));
 
 context.currentResearcherUsername='researcher';
+vm.runInContext("currentStudyRosterRevision='roster-v1'", context);
 context.saveDashboardSessionCache('researcher','dataScope=main',sample,123456789);
 const cached = context.readDashboardSessionCache('RESEARCHER');
 assert.equal(cached.query,'dataScope=main');
@@ -296,6 +297,7 @@ const beforeRestoreFetches = dashboardFetchCount();
 const originalFetch = context.fetch;
 context.fetch = async(url:string) => {
   fetchCalls.push(url);
+  if (url.includes('/study-participants/revision')) return {ok:true,status:200,json:async() => ({success:true,rosterRevision:'roster-v1'})};
   if (url === '/api/management/me') return {ok:true,status:200,json:async() => ({success:true,user:{username:'researcher',role:'researcher'}})};
   if (url.includes('/api/management/research.dashboard')) return {ok:true,status:200,json:async() => sample};
   return originalFetch(url);
@@ -306,6 +308,12 @@ assert.equal(element('mSessions').textContent,384);
 assert.ok(element('dashboardStatus').textContent.includes('前回集計結果を再表示しています'));
 assert.equal(element('dataScope').value,'main');
 
+// A roster change in another tab/client invalidates the successful cached result.
+context.fetch = async(url:string) => url === '/api/management/me' ? {ok:true,status:200,json:async() => ({success:true,user:{username:'researcher',role:'researcher'}})} : url.includes('/study-participants/revision')
+  ? {ok:true,status:200,json:async() => ({success:true,rosterRevision:'roster-v2'})}
+  : originalFetch(url);
+await context.restoreManagementSession();
+assert.equal(dashboardFetchCount(),beforeRestoreFetches+1,'changed roster must trigger a fresh aggregation instead of restoring stale participation');
 const beforeRefreshFetches = dashboardFetchCount();
 await element('refreshBtn').onclick();
 assert.equal(dashboardFetchCount(),beforeRefreshFetches+1,'refresh button must explicitly reaggregate dashboard data');
@@ -319,7 +327,7 @@ const researchSession = (id:string,date:string,wordCount:number,durationSeconds:
   const history:any[] = [{id:id+'-a',sender:'ai',englishText:'Hello. How are you?',japaneseText:'こんにちは。',timestamp:startedAt}];
   if(withChild) history.push({id:id+'-c',sender:'child',englishText:words(wordCount),japaneseText:'',timestamp:startedAt+10000});
   return {
-    schemaVersion:4,researchSchemaVersion:'research-2026-v4',researchId:'R-'+id,studentId:'S-'+id,classId:'5-1',sessionId:id,
+    formalStudyParticipant:true,schemaVersion:4,researchSchemaVersion:'research-2026-v4',researchId:'R-'+id,studentId:'S-'+id,classId:'5-1',sessionId:id,
     aiStudentId:'emma_usa',personaId:'emma_usa',topic:'favorites',targetDurationMinutes:2,actualDurationSeconds:durationSeconds,
     totalTurns:withChild?1:0,totalChildWords:withChild?wordCount:0,
     startedAt:new Date(startedAt).toISOString(),endedAt:new Date(startedAt+durationSeconds*1000).toISOString(),

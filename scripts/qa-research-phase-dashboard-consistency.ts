@@ -12,6 +12,7 @@ import type { StudyScheduleRecord } from '../src/server/studySchedulePersistence
 
 const start = Date.parse('2026-09-17T01:00:00.000Z');
 const rawSession = {
+  formalStudyParticipant: true,
   schemaVersion: 4,
   researchSchemaVersion: 'research-2026-v5',
   sessionId: 'qa-5-3-20260917',

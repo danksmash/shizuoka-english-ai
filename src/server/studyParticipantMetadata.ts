@@ -120,6 +120,18 @@ export function normalizeStudyParticipantMetadata(
     : gradeLevelForStudyClassId(classId);
   const explicitFormal = record?.formalStudyParticipant === true;
 
+  // A reviewed exclusion is authoritative even for the historical hash roster
+  // and configured comparison classes. Country availability is never consent.
+  if (record?.formalStudyParticipant === false) {
+    return {
+      formalStudyParticipant: false,
+      studySiteId: explicitSite,
+      schoolCondition: explicitCondition,
+      gradeLevel,
+      studyStartDate: normalizedStudyStartDate(record?.studyStartDate),
+    };
+  }
+
   if (explicitFormal && explicitSite && explicitCondition && gradeLevel) {
     return {
       formalStudyParticipant: true,
@@ -179,4 +191,25 @@ export function normalizeStudyGradeLevel(value: unknown): 5 | 6 | '' {
 
 export function validComparisonClassId(classId: unknown): boolean {
   return /^[56]-C[1-9]$/.test(String(classId || '').trim());
+}
+
+export const STUDY_PARTICIPATION_REASONS = {
+  participation_confirmed: '研究参加を確認',
+  not_participating: '今回の研究に不参加',
+  consent_not_obtained: '研究参加の同意未確認',
+  withdrawn: '研究参加を撤回',
+  roster_correction: '研究参加者名簿の訂正',
+} as const;
+
+export function isFormalStudyParticipant(student: { formalStudyParticipant?: unknown } | null | undefined): boolean {
+  return student?.formalStudyParticipant === true;
+}
+
+/** Apply the current roster after reading cached/raw responses or sampled items. */
+export function filterFormalStudyParticipantRecords<T extends { researchId?: unknown }>(
+  records: T[],
+  students: Array<{ researchId: string; formalStudyParticipant: boolean }>,
+): T[] {
+  const allowed = new Set(students.filter(isFormalStudyParticipant).map((row) => row.researchId.trim().toUpperCase()));
+  return records.filter((row) => allowed.has(String(row.researchId || '').trim().toUpperCase()));
 }

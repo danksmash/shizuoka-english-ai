@@ -31,7 +31,7 @@ function text(value: unknown, max = 500) {
 }
 
 function rq1ErrorStatus(message: string) {
-  if (message.endsWith('_REQUIRED') || message.endsWith('_INVALID') || message === 'RQ1_FORMAL_PARTICIPANT_NOT_FOUND') return 400;
+  if (message.endsWith('_REQUIRED') || message === 'RQ1_INTERVENTION_ASSIGNMENTS_INCOMPLETE' || message === 'RQ1_PARTICIPATION_PREFLIGHT_FAILED' || message.endsWith('_INVALID') || message === 'RQ1_FORMAL_PARTICIPANT_NOT_FOUND') return 400;
   if (message.includes('FROZEN') || message.includes('NOT_READY') || message.includes('MUST_MATCH') || message.includes('REVISION_CONFLICT') || message.includes('BOTH_CONDITIONS')) return 409;
   return 503;
 }
@@ -40,6 +40,7 @@ function rq1Error(res: express.Response, error: any, fallback: string) {
   const message = String(error?.message || '');
   return res.status(message.startsWith('RQ1_') ? rq1ErrorStatus(message) : 503).json({
     success: false,
+    ...(error?.preflight ? { preflight: error.preflight } : {}),
     error: message.startsWith('RQ1_') ? message : fallback,
   });
 }

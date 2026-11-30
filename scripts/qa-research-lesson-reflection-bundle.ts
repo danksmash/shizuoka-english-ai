@@ -20,7 +20,7 @@ const make = (
   researchId,
   classId,
   learningId: 'HIDDEN1',
-  formalStudyParticipant: false,
+  formalStudyParticipant: /^[56]-[123]$/.test(classId),
   studySiteId: '',
   schoolCondition: '',
   studyStartDate: '',
