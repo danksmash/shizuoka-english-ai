@@ -133,12 +133,18 @@ export async function buildAnalysisSessionRows(
   rawSessions: Record<string, any>[],
   schedules: StudyScheduleRecord[],
 ) {
-  const datasets = buildResearchExportDataSets(rawSessions);
+  return buildAnalysisSessionRowsFromExportRows(buildResearchExportDataSets(rawSessions).sessions, schedules);
+}
+
+export async function buildAnalysisSessionRowsFromExportRows(
+  sessionRows: Record<string, any>[],
+  schedules: StudyScheduleRecord[],
+) {
   const scheduleByClass = new Map(schedules.map((schedule) => [schedule.classId, schedule]));
   const overrides = await getAllAnalysisSessionOverrides();
   const overrideBySession = new Map(overrides.map((row) => [String(row.sessionId || ''), row]));
 
-  return datasets.sessions.map((row: Record<string, any>) => {
+  return sessionRows.map((row) => {
     const sessionId = String(row.session_id || '');
     const classId = String(row.class_id || '');
     const schedule = scheduleByClass.get(classId);

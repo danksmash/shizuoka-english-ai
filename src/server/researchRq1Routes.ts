@@ -2,9 +2,11 @@ import express from 'express';
 import { getPersonaChoiceReasonRecords } from './personaChoiceReasonAnalysis';
 import { PERSONA_REASON_RQ1_LINK_HEADERS, buildPersonaReasonRq1LinkRows } from './personaReasonRq1Link';
 import { requireManagementRole, type AuthenticatedRequest } from './auth';
-import { getAllSessionsForManagement } from './persistence';
+import { getStudentRecordsForManagement, managementSessionsWithAssignments } from './persistence';
+import { buildResearchAnalysisExportSessionRows, projectResearchAnalysisSessionPage } from './researchDashboard';
+import { readResearchSessionPage } from './researchExportPaging';
 import { getAllStudySchedules } from './studySchedulePersistence';
-import { buildAnalysisSessionRows } from './researchAnalysisSessions';
+import { buildAnalysisSessionRowsFromExportRows } from './researchAnalysisSessions';
 import {
   freezeRq1TargetTable,
   getRq1TargetStatus,
@@ -17,7 +19,7 @@ import {
   RQ1_CHOICE_HEADERS,
   RQ1_PERIOD_SUMMARY_HEADERS,
   RQ1_TRANSITION_HEADERS,
-  buildRq1ChoiceRows,
+  buildRq1ChoiceRowsFromSessionRows,
   buildRq1PeriodSummaryRows,
   buildRq1TransitionRows,
   serializeRq1Csv,
@@ -130,16 +132,34 @@ function analysisParticipants(
   });
 }
 
+const RQ1_SESSION_FIELDS = [
+  'sessionId', 'studentId', 'researchId', 'classId', 'startedAt', 'endedAt', 'gradeLevel',
+  'personaId', 'aiStudentId', 'personaCountry', 'personaGender', 'actualDurationSeconds',
+  'schemaVersion', 'sessionStatus', 'history', 'systemEvents', 'reflection',
+];
+
+async function loadRq1SessionRows() {
+  const students = await getStudentRecordsForManagement();
+  const sessions: ReturnType<typeof projectResearchAnalysisSessionPage> = [];
+  let pageToken = '';
+  do {
+    const page = await readResearchSessionPage(pageToken, 250, RQ1_SESSION_FIELDS);
+    sessions.push(...projectResearchAnalysisSessionPage(managementSessionsWithAssignments(page.rows, students)));
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return buildResearchAnalysisExportSessionRows(sessions);
+}
+
 async function formalData() {
-  const [sessions, schedules, targetStatus] = await Promise.all([
-    getAllSessionsForManagement(),
+  const [sessionRows, schedules, targetStatus] = await Promise.all([
+    loadRq1SessionRows(),
     getAllStudySchedules(),
     getRq1TargetStatus(),
   ]);
-  const analysisSessions = await buildAnalysisSessionRows(sessions, schedules);
+  const analysisSessions = await buildAnalysisSessionRowsFromExportRows(sessionRows, schedules);
   const participants = analysisParticipants(targetStatus, schedules);
-  const choices = buildRq1ChoiceRows({
-    rawSessions: sessions,
+  const choices = buildRq1ChoiceRowsFromSessionRows({
+    sessionRows,
     schedules,
     analysisSessionRows: analysisSessions,
     participants,
@@ -356,9 +376,11 @@ router.get('/research-rq1/bundle.zip', requireManagementRole(['researcher']), as
     };
     const zip = buildStoredZip([...files, { name: 'rq1_manifest.json', content: JSON.stringify(manifest, null, 2) }]);
     res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Disposition', 'attachment; filename="rq1-analysis-bundle.zip"');
     return res.send(zip);
   } catch (error: any) {
+    console.error('RQ1 bundle export failed', { message: error?.message });
     return rq1Error(res, error, 'RQ1_BUNDLE_UNAVAILABLE');
   }
 });

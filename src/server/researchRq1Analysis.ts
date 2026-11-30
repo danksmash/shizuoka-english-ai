@@ -120,13 +120,25 @@ export function buildRq1ChoiceRows(args: {
   analysisSessionRows: Row[];
   participants: Rq1AnalysisParticipant[];
 }) {
-  const datasets = buildResearchExportDataSets(args.rawSessions);
+  const { rawSessions, ...grouping } = args;
+  return buildRq1ChoiceRowsFromSessionRows({
+    ...grouping,
+    sessionRows: buildResearchExportDataSets(rawSessions).sessions,
+  });
+}
+
+export function buildRq1ChoiceRowsFromSessionRows(args: {
+  sessionRows: Row[];
+  schedules: StudyScheduleRecord[];
+  analysisSessionRows: Row[];
+  participants: Rq1AnalysisParticipant[];
+}) {
   const participantById = new Map(args.participants.map((row) => [row.researchId, row]));
   const analysisBySession = new Map(args.analysisSessionRows.map((row) => [String(row.session_id || ''), row]));
   const scheduleByClass = new Map(args.schedules.map((row) => [row.classId, row]));
   const candidateRows: Row[] = [];
 
-  for (const session of datasets.sessions) {
+  for (const session of args.sessionRows) {
     const researchId = String(session.research_id || '');
     const participant = participantById.get(researchId);
     if (!participant) continue;

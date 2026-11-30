@@ -87,9 +87,10 @@ dialog .actions{justify-content:flex-end}
       <div class="download"><h3>期間別集計</h3><div class="muted">児童×period。来校国籍群／担当国の選択率・継続率と選択多様性。</div><button data-url="/api/management/research-rq1/persona_period_summary.csv" class="secondary dl">persona_period_summary.csv</button></div>
       <div class="download"><h3>移行</h3><div class="muted">Phase 1→2の来校国籍群への初回移行と、Phase 2→3の担当国への初回移行を分離。</div><button data-url="/api/management/research-rq1/persona_transition.csv" class="secondary dl">persona_transition.csv</button></div>
       <div class="download"><h3>分析仕様</h3><div class="muted">H1/H2/H3、分母、欠測、主要対比、解析ソフトを固定したJSON。</div><button data-url="/api/management/research-rq1/analysis-spec" class="secondary dl">rq1_analysis_spec.json</button></div>
-      <div class="download"><h3>一括ZIP</h3><div class="muted">Phase 2分析は担当国未確定でも出力可能。manifestにPhase 3担当国表のready状態を記録。</div><button data-url="/api/management/research-rq1/bundle.zip" class="primary dl">RQ1一括ZIP</button></div>
+      <div class="download"><h3>一括ZIP</h3><div class="muted">Phase 2分析は担当国未確定でも出力可能。manifestにPhase 3担当国表のready状態を記録。</div><button id="rq1BundleBtn" data-url="/api/management/research-rq1/bundle.zip" class="primary">RQ1一括ZIP</button></div>
     </div>
-    <p id="downloadStatus" class="status"></p>
+    <p id="downloadStatus" class="status" role="status"></p>
+    <a id="rq1SaveBundle" download="rq1-analysis-bundle.zip" hidden>ZIPを保存</a>
   </div>
 </div>
 </div>
@@ -197,6 +198,68 @@ $('targetChangeForm').onsubmit=async event=>{
     updateTargetButtons();
   }
 };
+const rq1BundleEntries = [
+  'rq1_target_table.csv', 'persona_choices.csv', 'persona_period_summary.csv',
+  'persona_transition.csv', 'rq1_analysis_spec.json', 'rq1_manifest.json'
+];
+async function assertCompleteRq1Bundle(blob) {
+  if (blob.size < 22) throw new Error('RQ1_ZIP_INCOMPLETE');
+  const tail = new DataView(await blob.slice(-22).arrayBuffer());
+  const directorySize = tail.getUint32(12, true);
+  const directoryOffset = tail.getUint32(16, true);
+  if (tail.getUint32(0, true) !== 0x06054b50
+      || tail.getUint16(10, true) !== rq1BundleEntries.length
+      || directoryOffset + directorySize !== blob.size - 22) {
+    throw new Error('RQ1_ZIP_INCOMPLETE');
+  }
+  const bytes = await blob.slice(directoryOffset, directoryOffset + directorySize).arrayBuffer();
+  const directory = new DataView(bytes);
+  const remaining = new Set(rq1BundleEntries);
+  const decoder = new TextDecoder();
+  let offset = 0;
+  while (offset + 46 <= directory.byteLength && directory.getUint32(offset, true) === 0x02014b50) {
+    const nameLength = directory.getUint16(offset + 28, true);
+    const endOfName = offset + 46 + nameLength;
+    if (endOfName > directory.byteLength
+        || !remaining.delete(decoder.decode(bytes.slice(offset + 46, endOfName)))) {
+      throw new Error('RQ1_ZIP_INCOMPLETE');
+    }
+    offset = endOfName + directory.getUint16(offset + 30, true) + directory.getUint16(offset + 32, true);
+  }
+  if (remaining.size || offset !== directory.byteLength) throw new Error('RQ1_ZIP_INCOMPLETE');
+}
+async function downloadRq1Bundle() {
+  const button = $('rq1BundleBtn');
+  if (button.disabled) return;
+  const link = $('rq1SaveBundle');
+  if (link.hasAttribute('href')) URL.revokeObjectURL(link.href);
+  link.removeAttribute('href');
+  link.hidden = true;
+  button.disabled = true;
+  status('downloadStatus', 'RQ1一括ZIPを作成しています…');
+  try {
+    const response = await fetch(button.dataset.url, { credentials: 'same-origin', cache: 'no-store' });
+    if (response.status === 401 || response.status === 403) {
+      status('downloadStatus', '研究者としてログインし直してから、もう一度お試しください。', true);
+      return;
+    }
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const blob = await response.blob();
+    await assertCompleteRq1Bundle(blob);
+    link.href = URL.createObjectURL(blob);
+    link.hidden = false;
+    link.click();
+    status('downloadStatus', 'ZIPの準備ができました。保存が始まらない場合は「ZIPを保存」を押してください。');
+  } catch (error) {
+    const detail = error.message === 'RQ1_ZIP_INCOMPLETE' ? 'ZIPが途中で切れているか、必要なファイルが不足しています。'
+      : error.message.startsWith('HTTP ') ? 'サーバーがエラーを返しました（' + error.message + '）。'
+      : '通信に失敗しました。';
+    status('downloadStatus', detail + ' もう一度お試しください。', true);
+  } finally {
+    button.disabled = false;
+  }
+}
+$('rq1BundleBtn').onclick = downloadRq1Bundle;
 document.querySelectorAll('.dl').forEach(b=>b.onclick=()=>{if(b.disabled)return;location.href=b.dataset.url;status('downloadStatus','ダウンロードを開始しました。');});
 check();
 </script>
