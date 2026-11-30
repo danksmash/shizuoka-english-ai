@@ -1,3 +1,5 @@
+import { getStudentRecordsForManagement } from './persistence';
+import { filterFormalStudyParticipantRecords } from './studyParticipantMetadata';
 import crypto from 'node:crypto';
 import { getDocument, queryCollection, setDocument, setDocumentsBatch } from './firestore';
 import { RQ2_CANDIDATE_RULE_VERSION, type Rq2SampledItem, type Rq2Purpose } from './researchRq2Sampling';
@@ -92,7 +94,7 @@ export async function invalidateRq2Run(
 
 export async function getRq2Items(runId: string): Promise<Record<string, any>[]> {
   const rows = await queryCollection(RQ2_ITEM_COLLECTION, 'runId', runId, 1000);
-  return rows.sort((a, b) => String(a.stratum || '').localeCompare(String(b.stratum || '')) || Number(a.stratumRank || 0) - Number(b.stratumRank || 0));
+  return filterFormalStudyParticipantRecords(rows, await getStudentRecordsForManagement()).sort((a, b) => String(a.stratum || '').localeCompare(String(b.stratum || '')) || Number(a.stratumRank || 0) - Number(b.stratumRank || 0));
 }
 
 export async function patchRq2ItemRecords(updates: Array<{ current: Record<string, any>; patch: Record<string, any> }>) {
@@ -166,7 +168,9 @@ export async function saveRq2ReliabilityCode(args: {
 }
 
 export async function getRq2ReliabilityCodes(runId: string) {
-  return queryCollection(RQ2_RELIABILITY_COLLECTION, 'runId', runId, 1000);
+  const [records, items] = await Promise.all([queryCollection(RQ2_RELIABILITY_COLLECTION, 'runId', runId, 1000), getRq2Items(runId)]);
+  const eligible = new Set(items.map((row) => String(row.sequenceId || '')));
+  return records.filter((row) => eligible.has(String(row.sequenceId || '')));
 }
 
 export function filterRq2Items(rows: Record<string, any>[], purpose?: Rq2Purpose | '', reviewOnly = false) {

@@ -10,6 +10,7 @@ import { buildResearchDashboardData, buildResearchDashboardSessionRows, buildRes
 import { researcherRouteAllowed } from '../src/server/auth';
 
 const aggregateOnlySession:any = {
+  formalStudyParticipant:true,
   sessionId:'aggregate-only',researchId:'R-AGG',studentId:'S-AGG',classId:'5-1',aiStudentId:'emma_usa',personaId:'emma_usa',
   topic:'favorites',targetDurationMinutes:2,actualDurationSeconds:60,totalTurns:2,totalChildWords:12,
   startedAt:'2026-09-17T01:00:00.000Z',endedAt:'2026-09-17T01:01:00.000Z',localDate:'2026-09-17',

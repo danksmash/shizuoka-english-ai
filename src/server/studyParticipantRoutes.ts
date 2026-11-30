@@ -1,4 +1,6 @@
 import express from 'express';
+import crypto from 'node:crypto';
+import { STUDY_PARTICIPATION_REASONS } from './studyParticipantMetadata';
 import { requireManagementRole, type AuthenticatedRequest } from './auth';
 import {
   getStudentRecordsForManagement,
@@ -7,6 +9,19 @@ import {
 } from './persistence';
 
 const router = express.Router();
+
+function rosterRevision(students: Awaited<ReturnType<typeof getStudentRecordsForManagement>>) {
+  return crypto.createHash('sha256').update(JSON.stringify(students.map((row) => [row.researchId, row.participationRevision]).sort())).digest('hex');
+}
+
+router.get('/study-participants/revision', requireManagementRole(['researcher']), async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ success: true, rosterRevision: rosterRevision(await getStudentRecordsForManagement()) });
+  } catch {
+    return res.status(503).json({ success: false, error: 'STUDY_PARTICIPANTS_UNAVAILABLE' });
+  }
+});
 
 router.get('/study-participants', requireManagementRole(['researcher']), async (_req, res) => {
   try {
@@ -29,8 +44,25 @@ router.get('/study-participants', requireManagementRole(['researcher']), async (
     return res.json({
       success: true,
       participants: rows,
+      rosterRevision: rosterRevision(students),
+      reasons: STUDY_PARTICIPATION_REASONS,
+      roster: students.map((row) => ({
+        researchId: row.researchId, classId: row.classId, gradeLevel: row.gradeLevel,
+        active: row.active, formalStudyParticipant: row.formalStudyParticipant,
+        studySiteId: row.studySiteId, schoolCondition: row.schoolCondition, studyStartDate: row.studyStartDate,
+        assignedPartnerCountry: row.assignedPartnerCountry,
+        decision: row.participationDecision, reasonCode: row.participationReasonCode, revision: row.participationRevision,
+        history: (row.participationHistory || []).map((item) => ({
+          previousParticipation: item.previous?.formalStudyParticipant === true,
+          nextParticipation: item.next?.formalStudyParticipant === true,
+          reasonCode: Object.hasOwn(STUDY_PARTICIPATION_REASONS, item.reasonCode) ? item.reasonCode : '',
+          updatedAt: item.updatedAt, updatedBy: item.updatedBy,
+        })),
+      })),
       counts: {
         total: rows.length,
+        registered: students.length,
+        explicitlyExcluded: students.filter((row) => row.participationDecision === 'excluded').length,
         intervention: rows.filter((row) => row.schoolCondition === 'intervention').length,
         comparison: rows.filter((row) => row.schoolCondition === 'comparison').length,
       },
@@ -54,7 +86,7 @@ router.post('/study-participants/metadata', requireManagementRole(['researcher']
     const message = String(error?.message || '');
     console.error('Study participant metadata update failed', { message });
     const validation = /^(?:INVALID_|FORMAL_|COMPARISON_|INTERVENTION_|RESEARCH_PARTICIPANT_)/.test(message);
-    return res.status(validation ? 400 : 503).json({
+    return res.status(message === 'RESEARCH_PARTICIPANT_REVISION_CONFLICT' ? 409 : validation ? 400 : 503).json({
       success: false,
       error: validation ? message : 'STUDY_PARTICIPANT_UPDATE_UNAVAILABLE',
     });

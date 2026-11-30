@@ -1,3 +1,5 @@
+import { getStudentRecordsForManagement } from './persistence';
+import { filterFormalStudyParticipantRecords } from './studyParticipantMetadata';
 import crypto from 'node:crypto';
 import { listCollection, setDocument, setDocumentsBatch } from './firestore';
 
@@ -79,7 +81,7 @@ export async function invalidateRq3Run(runId: string, invalidatedBy: string, rea
 
 export async function getRq3Items(runId: string) {
   const rows = await listCollection(RQ3_ITEM_COLLECTION, 1000);
-  return rows
+  return filterFormalStudyParticipantRecords(rows, await getStudentRecordsForManagement())
     .filter((row) => String(row.runId || '') === runId)
     .sort((a, b) => String(a.schoolCondition || '').localeCompare(String(b.schoolCondition || ''))
       || String(a.analysisPeriod || '').localeCompare(String(b.analysisPeriod || ''))

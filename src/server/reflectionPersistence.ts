@@ -1,3 +1,4 @@
+import { getStudentRecordsForManagement, managementSessionsWithAssignments } from './persistence';
 import crypto from 'node:crypto';
 import { createDocumentIfAbsent, getDocument, listCollection, queryCollection, queryCollectionByEqualities, queryCollectionByStringRange, setDocument } from './firestore';
 
@@ -235,7 +236,8 @@ export async function getReflectionRecordsForTeacherDateRange(start?: unknown, e
   const rows = (from || to)
     ? await queryCollectionByStringRange(REFLECTION_COLLECTION, 'localDate', from, to)
     : await listCollection(REFLECTION_COLLECTION, 500);
-  return rows
+  const currentRows = managementSessionsWithAssignments(rows, await getStudentRecordsForManagement());
+  return currentRows
     .map((row) => normalizeStoredRecord(row))
     .filter((row): row is ReflectionRecord => Boolean(row))
     .sort((a, b) => b.localDate.localeCompare(a.localDate) || a.classId.localeCompare(b.classId, 'ja') || a.learningId.localeCompare(b.learningId));

@@ -118,7 +118,7 @@ function rawSession(
 }
 
 const rawSessions = [
-  rawSession('I-1', 'R-I-1', '5-1', '2026-10-01'),
+  rawSession('I-1', 'R-I-1', '5-1', '2026-10-01', 'intervention'),
   rawSession('C-1', 'R-C-1', '5-C1', '2026-10-01', 'comparison'),
 ];
 const exportData = buildResearchExportDataSets(rawSessions as any);
