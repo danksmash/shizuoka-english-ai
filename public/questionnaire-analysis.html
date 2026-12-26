@@ -7,6 +7,26 @@
 <title>Study 1 質問紙分析</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f7faff;color:#10224a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP",sans-serif}.wrap{max-width:1480px;margin:0 auto;padding:18px}.card{background:#fff;border:1px solid #d7e2f1;border-radius:14px;padding:16px;box-shadow:0 4px 14px rgba(32,73,128,.05);margin-bottom:14px}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.title{margin:0;font-size:24px}.muted{color:#64748b;font-size:13px}.note{background:#eef4ff;border:1px solid #bfd0f5;border-radius:10px;padding:11px;font-size:12px;line-height:1.65}.login{max-width:440px;margin:12vh auto}.field{margin:12px 0}.field label{display:block;font-size:12px;font-weight:800;margin-bottom:5px}input,button{font:inherit}input[type=text],input[type=password]{width:100%;padding:9px 10px;border:1px solid #b8c7df;border-radius:8px;background:#fff;font-size:15px}button{padding:9px 12px;border-radius:8px;font-weight:800;cursor:pointer}.primary{border:1px solid #1767ed;background:#1767ed;color:#fff}.secondary{border:1px solid #9ab4df;background:#fff;color:#174aa8}.danger{border:1px solid #d4dbe7;background:#fff;color:#526581}.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.status{font-size:12px;font-weight:800;color:#174aa8;margin-top:7px}.error{color:#b91c1c}.ok{color:#138547}.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.metric{text-align:center;background:#f8fbff;border:1px solid #dce7f5;border-radius:10px;padding:12px}.metric span{display:block;font-size:11px;color:#526581;font-weight:800}.metric b{display:block;font-size:24px;margin-top:4px}.section-title{font-size:19px;margin:0 0 10px}.table-wrap{overflow:auto;border:1px solid #dce5f1;border-radius:10px}.stats{width:100%;min-width:1540px;border-collapse:collapse;font-size:12px}.scale .stats{min-width:780px}.stats th,.stats td{border-right:1px solid #dce5f1;border-bottom:1px solid #dce5f1;padding:7px 6px;text-align:center;white-space:nowrap}.stats th{background:#f3f7fc;color:#173461;font-weight:900}.stats thead tr:first-child th{background:#eaf2ff}.stats td:first-child,.stats th:first-child{text-align:left;font-weight:900}.stats th:last-child,.stats td:last-child{border-right:0}.stats tbody tr:last-child td{border-bottom:0}.sig{background:#eaf3ff!important}.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.chart-card{border:1px solid #dce5f1;border-radius:10px;padding:10px;min-width:0}.chart-card h3{margin:0 0 6px;font-size:14px}.chart{overflow:auto;min-height:285px}.chart svg{width:100%;min-width:650px;height:276px;display:block}.scale{margin-top:16px}.scale h3{font-size:16px;margin:0 0 7px}@media(max-width:900px){.charts{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr}.wrap{padding:10px}.title{font-size:20px}}@media(max-width:520px){.metrics{grid-template-columns:1fr}}
+.lmmControls{display:flex;gap:14px;flex-wrap:wrap;align-items:end;margin:18px 0}
+.lmmControls label{font-size:14px;font-weight:bold;min-width:0;flex:1 1 290px}
+.lmmControls select{display:block;width:100%;margin-top:4px;padding:9px;color:inherit;background:white;border-radius:8px;border:1px solid #acbfd9}
+.lmmControls button:disabled{opacity:.65;cursor:progress}
+#lmmResults h3{margin:14px 0 6px;font-size:17px}
+#lmmResults .stats{min-width:620px}
+#lmmResults .means{min-width:360px}
+#lmmResults .stats td,#lmmResults .stats th{padding:8px}
+#lmmResults .charts{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}
+#lmmResults .chart-card{overflow:auto}
+#lmmResults svg{display:block;width:100%;min-width:360px;max-width:630px;margin:auto}
+#lmmResults .lmmMark{font-weight:800;color:#075d56;background:#e4f5f2}
+#lmmResults .lmmLegend{text-align:center;font-size:14px;font-weight:bold}
+#lmmResults .lmmLegend span{margin:0 10px}
+#lmmResults .lmmMeta{display:flex;gap:6px 20px;flex-wrap:wrap;align-items:baseline;font-size:14px}
+#lmmResults .lmmMeta b{font-size:17px}
+#lmmResults .lmmMeta strong{font-size:19px}
+#lmmResults+details{margin-top:16px}
+#lmmResults+details summary{cursor:pointer;font-weight:bold}
+@media(max-width:960px){#lmmResults .charts{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -71,12 +91,36 @@
 
   <div class="card">
     <div class="top">
-      <div><h2 class="section-title" style="margin:0">試験的LMM分析（研究者用）</h2><div class="muted">通常表示とは分離し、ボタンを押した時だけ計算します。</div></div>
+      <div><h2 class="section-title" style="margin:0">試験的LMM分析（研究者用）</h2>
+      <div class="muted">児童ごとの違いを考慮し、3時点の平均と変化量を推定します。</div></div>
+    </div>
+    <div class="lmmControls">
+      <label>分析対象<select id="lmmScope">
+        <option value="all">全体（実践校5・6年／比較校6年）</option>
+        <option value="grade5">実践校5年のみ</option>
+        <option value="grade6">6年同士（実践校／比較校）</option>
+      </select></label>
+      <label>分析指標<select id="lmmMetric">
+        <option value="primary">L2 WTC（英語でのコミュニケーション意欲）</option>
+        <option value="secondary">主体的に学習に取り組む態度</option>
+        <option value="persistence">粘り強さ</option>
+        <option value="self_regulation">学習の自己調整</option>
+        <option value="wpm">WPM（1分間当たりの英語発話語数）</option>
+      </select></label>
       <button id="lmmBtn" class="primary">試験分析を実行</button>
     </div>
-    <p class="muted">主要成果はL2 WTC、主要contrastは比較校導入後のMid→Post学校間変化差です。比較校データがない間は、実践校内の3時点変化のみ参考表示します。試験モデルは児童ランダム切片のREMLで、p値はWald z近似です。学級・学校クラスタは未調整で、各条件が1校ずつの場合は学校固有差と条件差を分離できないため、学校間p値は探索的に扱い、論文用最終分析ではR等で再検証します。</p>
-    <p id="lmmStatus" class="status"></p>
+    <div id="wpmOptions" hidden>
+      <label><input type="checkbox" id="activeOnly"> 活動時間を実測した記録に限定する（計測方式変更の影響を確認）</label>
+      <p class="muted">授業内の完了記録のうち時間が有効で、発話記録があるものを使用します。児童・期間ごとの総語数を総対話時間（分）で割り、WPMを線形混合モデルで分析します。利用前の測定はありません。実践校は研究日程に従い、6年1組の11月20日朝の交流前授業を終期に含めます。比較校は授業順に4・2・2回で区切ります。計測方式は10月9日に変更され、実測に限定すると5年3組の初期記録がありません。</p>
+    </div>
+    <p id="lmmStatus" class="status" role="status"></p>
     <div id="lmmResults"></div>
+    <details class="note"><summary>モデル・欠測の扱いと結果の読み方</summary>
+      <p>児童のランダム切片を含む線形混合モデル（REML）を使い、時点をカテゴリとして扱います。両校の分析では学校条件と時点の交互作用を含め、同じモデルから校内の変化と学校間の変化差を算出します。実践校5年のみの場合は時点の効果を推定します。主要な比較は全体のL2 WTCの中間→事後の学校間変化差です。</p>
+      <p>欠測は補完せず、観測できた時点を使います。質問紙で同じ児童・同じ時点に複数の回答がある場合、その組の全回答を除外します。95%信頼区間と両側p値はWald z近似です。Holm補正の範囲は対象・指標ごとに、各校内と学校間をそれぞれ別にした3区間です。指標間・対象間は未補正です。</p>
+      <p>校内の有意性の違いだけでは学校間の差を判断できません。学級・学校内の相関は未調整です。各条件1校のため学校固有の差と実践の効果を分離できず、学校間比較は探索的です。論文用には標準統計ソフトでも再検証してください。</p>
+    </details>
+
   </div>
 
   <div class="card">
@@ -128,22 +172,96 @@ function renderTimingAudit(audit){
   if(audit.issueCount){$('timingAudit').innerHTML='要確認 <b>'+audit.issueCount+'</b>件。'+esc(audit.note)+'<br>'+audit.issues.slice(0,8).map(x=>esc(x.classId+' / '+x.surveyDate+' / '+x.surveyWave+'：'+x.message)).join('<br>');}
   else{$('timingAudit').textContent='明確な日程矛盾は検出されませんでした。監査可能 '+(audit.auditable??0)+'件。 '+String(audit.note||'');}
 }
-function renderLmmMetric(result){
-  const status=result?.status||'model_failed';
-  const note=esc(result?.note||'');
-  const rows=Array.isArray(result?.contrasts)?result.contrasts:[];
-  const body=rows.map(row=>`<tr><td>${esc(row.label)}</td><td>${fmt(row.estimate,3)}</td><td>${fmt(row.se,3)}</td><td>${row.ciLow===null?'—':fmt(row.ciLow,3)+' ～ '+fmt(row.ciHigh,3)}</td><td>${fmt(row.z,2)}</td><td>${pfmt(row.p)}</td></tr>`).join('');
-  return `<div class="scale"><h3>${esc(result?.metricLabel||'')}</h3><p class="muted">mode: ${esc(result?.mode||'')} / 児童 ${result?.nParticipants??0} / 観測 ${result?.nObservations??0} / 3時点完備 ${result?.complete3??0} / 3時点未完備 ${result?.partialParticipants??0} / 重複wave除外 ${result?.duplicateWaveKeys??0}</p><p class="muted">推定: ${esc(result?.estimationMethod||'')} / 推論: ${esc(result?.inferenceMethod||'')}</p><div class="table-wrap"><table class="stats"><thead><tr><th>contrast</th><th>推定値</th><th>SE</th><th>95% CI</th><th>z</th><th>p</th></tr></thead><tbody>${body}</tbody></table></div><p class="muted">${note}</p>${status==='ok'?'':'<p class="status error">データ条件または推定条件を満たさないため、試験推定を表示しません。</p>'}</div>`;
+const lmmColors=['#175cc1','#b7500d'];
+const schoolName=school=>school.condition==='comparison'?'比較校':'実践校';
+const lmmInterval=row=>fmt(row.ciLow,3)+' ～ '+fmt(row.ciHigh,3);
+
+function lmmChart(schools,periods,isWpm){
+  const means=schools.flatMap(s=>s.means);
+  const step=isWpm?2:0.5;
+  const low=Math.floor(Math.min(...means.map(m=>m.ciLow))/step)*step;
+  const high=Math.max(low+step,Math.ceil(Math.max(...means.map(m=>m.ciHigh))/step)*step);
+  const x=(i,j)=>110+155*i+(schools.length===2?(j?6:-6):0);
+  const y=v=>198-174*(v-low)/(high-low);
+  const ticks=Array.from({length:5},(_,i)=>{
+    const v=low+i*(high-low)/4;
+    return `<path d="M60 ${y(v)}H470" stroke="#d8e4f1"/><text x="52" y="${y(v)+5}" text-anchor="end">${fmt(v,2)}</text>`;
+  }).join('');
+  const series=schools.map((s,j)=>{
+    const points=s.means.map((m,i)=>x(i,j)+','+y(m.estimate)).join(' ');
+    return `<g stroke="${lmmColors[j]}" stroke-width="2" fill="white">
+      <polyline points="${points}" fill="none" stroke-width="3" ${j?'stroke-dasharray="7 4"':''}/>
+      ${s.means.map((m,i)=>{
+        const cx=x(i,j),cy=y(m.estimate),top=y(m.ciHigh),bottom=y(m.ciLow);
+        return `<g><title>${schoolName(s)} ${periods[i]}　${fmt(m.estimate,3)}（${lmmInterval(m)}）</title>
+          <path d="M${cx} ${top}V${bottom} M${cx-5} ${top}h10 M${cx-5} ${bottom}h10"/>
+          ${j?`<rect x="${cx-5}" y="${cy-5}" width="10" height="10"/>`:`<circle cx="${cx}" cy="${cy}" r="5"/>`}</g>`;
+      }).join('')}</g>`;
+  }).join('');
+  return `<div class="chart-card"><div class="lmmLegend">${schools.map((s,j)=>`<span style="color:${lmmColors[j]}">${j?'□':'○'} ${schoolName(s)}</span>`).join('')}</div>
+    <svg viewBox="0 0 490 238" role="img" aria-label="学校別の推定周辺平均と95%信頼区間。数値は表に掲載" font-size="15" fill="#415574">
+    ${ticks}${series}${periods.map((period,i)=>`<text x="${110+155*i}" y="226" text-anchor="middle">${period}</text>`).join('')}</svg></div>`;
 }
+
+function lmmChanges(rows,periods,main){
+  const labels=[periods[0]+'→'+periods[1],periods[1]+'→'+periods[2],periods[0]+'→'+periods[2]];
+  return `<div class="table-wrap"><table class="stats"><thead><tr><th>区間</th><th>推定値</th><th>SE</th><th>95% 信頼区間</th><th>z</th><th>p</th><th>Holm補正p</th></tr></thead>
+    <tbody>${rows.map((r,i)=>`<tr><td>${labels[i]}${main&&i===1?'【主要】':''}</td><td>${fmt(r.estimate,3)}</td><td>${fmt(r.se,3)}</td>
+    <td>${lmmInterval(r)}</td><td>${fmt(r.z,2)}</td><td>${pfmt(r.p)}</td>
+    <td class="${r.pHolm!=null&&r.pHolm<.05?'lmmMark':''}">${pfmt(r.pHolm)}${r.pHolm!=null&&r.pHolm<.05?' *':''}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function renderLmmMetric(result){
+  const wpm=result.metric==='wpm';
+  const periods=wpm?['初期','中期','終期']:['事前','中間','事後'];
+  const schools=result.schools;
+  const meta=`<div class="lmmMeta"><strong>${esc(result.metricLabel)}</strong>
+    <span>児童 <b>${result.nParticipants}</b>人</span><span>観測 <b>${result.nObservations}</b>件</span>
+    <span>3時点完備 ${result.complete3}人 ／ 未完備 ${result.partialParticipants}人</span>
+    <span>${wpm?'採用 '+result.sessions+'セッション（旧計測 '+result.legacy+'件）':'重複 '+result.duplicateWaveKeys+'組・'+result.duplicateRows+'回答を除外'}</span></div>`;
+  if(result.status!=='ok')return meta+`<p class="error">${esc(result.note)}</p>`;
+  const body=schools.map((s,j)=>s.means.map((m,i)=>`<tr><td style="color:${lmmColors[j]}">${schoolName(s)}・${periods[i]}</td><td>${m.n}</td><td>${fmt(m.estimate,3)}</td><td>${fmt(m.se,3)}</td><td>${lmmInterval(m)}</td></tr>`).join('')).join('');
+  return meta+`<h3>推定周辺平均と95%信頼区間（${wpm?'語／分':'点・6件法'}）</h3>
+    <div class="charts">${lmmChart(schools,periods,wpm)}
+    <div class="table-wrap"><table class="stats means"><thead><tr><th>学校・時点</th><th>人数</th><th>推定平均</th><th>SE</th><th>95% 信頼区間</th></tr></thead><tbody>${body}</tbody></table></div></div>
+    <p class="muted">人数は各時点に観測のある児童数です。縦線は95%信頼区間です。 * は各表内の3比較でHolm補正後に5%水準で有意な区間です。</p>
+    ${schools.length===2?`<h3>学校間の変化量の差（実践校の変化量 − 比較校の変化量）</h3>${lmmChanges(result.contrasts,periods,result.metric==='l2wtc'&&result.scope==='all')}`:''}
+    ${schools.map(s=>`<h3>${schoolName(s)}内の変化量（後の時点 − 前の時点）</h3>${lmmChanges(s.changes,periods,false)}`).join('')}
+    <p class="muted">児童ランダム切片の分散 ${fmt(result.randomInterceptVariance,4)} ／ 残差分散 ${fmt(result.residualVariance,4)} ／ REML・Wald z近似</p>`;
+}
+
+let lastTrial=null;
+function refreshLmm(){
+  const key=$('lmmMetric').value;
+  $('wpmOptions').hidden=key!=='wpm';
+  $('lmmResults').innerHTML='';
+  if(!lastTrial?.[key] || lastTrial[key].scope!==$('lmmScope').value ||
+     (key==='wpm' && lastTrial.wpm.activeOnly!==$('activeOnly').checked)){
+    setStatus('lmmStatus','選択した条件で「試験分析を実行」を押してください。');
+    return;
+  }
+  $('lmmResults').innerHTML=renderLmmMetric(lastTrial[key]);
+  setStatus('lmmStatus','計算日時　'+new Date(lastTrial.generatedAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（日本時間）　'+(key==='wpm'?'授業内のAI対話':'質問紙4指標は再計算せず切り替えられます。'));
+}
+for(const id of ['lmmScope','lmmMetric','activeOnly'])$(id).addEventListener('change',refreshLmm);
 async function runLmmTrial(){
-  const btn=$('lmmBtn');btn.disabled=true;setStatus('lmmStatus','試験的LMMを計算しています…');
-  try{const data=await api('/api/management/questionnaire/lmm-trial',{method:'POST',body:'{}'});$('lmmResults').innerHTML=renderLmmMetric(data.primary)+renderLmmMetric(data.secondary);setStatus('lmmStatus','試験分析を更新しました。通常の質問紙集計とは独立しています。');}
-  catch(error){setStatus('lmmStatus','試験分析を実行できません: '+error.message,true);}
-  finally{btn.disabled=false;}
+  const controls=['lmmBtn','lmmScope','lmmMetric','activeOnly'].map($);
+  const dataset=$('lmmMetric').value==='wpm'?'wpm':'questionnaire';
+  controls.forEach(el=>el.disabled=true);
+  lastTrial=null;
+  $('lmmResults').innerHTML='';
+  setStatus('lmmStatus',dataset==='wpm'?'授業内の対話を集計しています。時間がかかる場合があります…':'質問紙4指標のLMMを計算しています…');
+  try{
+    lastTrial=await api('/api/management/questionnaire/lmm-trial',{method:'POST',body:JSON.stringify({dataset,scope:$('lmmScope').value,activeOnly:$('activeOnly').checked})});
+    refreshLmm();
+  }catch(error){
+    lastTrial=null;
+    setStatus('lmmStatus','試験分析を実行できません。再度お試しください。 '+error.message,true);
+  }finally{controls.forEach(el=>el.disabled=false);}
 }
 function revisionToken(revision){return String(revision?.lastIngestedAt||'')+'|'+String(revision?.lastResponseId||'');}
 function renderRevision(revision){const at=String(revision?.lastIngestedAt||'');$('syncStatus').textContent=at?'Google Forms自動同期：最終取込 '+new Date(at).toLocaleString('ja-JP')+'（30秒ごとに新回答を確認）':'Google Forms自動同期：まだ取込回答はありません（30秒ごとに確認）';}
-async function loadAnalysis(){try{setStatus('analysisStatus','質問紙データを集計しています…');const data=await api('/api/management/questionnaire/analysis',{method:'POST',body:'{}'});renderCounts(data.statistics);renderDescriptive(data.descriptive);renderTimingAudit(data.timingAudit);renderRevision(data.revision);lastRevision=revisionToken(data.revision);setStatus('analysisStatus','最新の3時点質問紙データを表示しています');}catch(error){setStatus('analysisStatus','質問紙分析を読み込めません: '+error.message,true);}}
+async function loadAnalysis(){try{setStatus('analysisStatus','質問紙データを集計しています…');const data=await api('/api/management/questionnaire/analysis',{method:'POST',body:'{}'});renderCounts(data.statistics);renderDescriptive(data.descriptive);renderTimingAudit(data.timingAudit);renderRevision(data.revision);const updated=revisionToken(data.revision);if(lastTrial && lastRevision!==updated){lastTrial=null;refreshLmm();}lastRevision=updated;setStatus('analysisStatus','最新の3時点質問紙データを表示しています');}catch(error){setStatus('analysisStatus','質問紙分析を読み込めません: '+error.message,true);}}
 async function pollRevision(){if($('panel').style.display==='none')return;try{const data=await api('/api/management/questionnaire/revision',{method:'POST',body:'{}'});const token=revisionToken(data);renderRevision(data);if(lastRevision&&token!==lastRevision&&token!=='|'){setStatus('analysisStatus','新しい回答を検知しました。質問紙分析を更新します…');await loadAnalysis();}else if(!lastRevision){lastRevision=token;}}catch(_){}}
 async function login(){try{setStatus('loginStatus','ログイン中…');await api('/api/management/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});$('password').value='';await showPanel();}catch(error){setStatus('loginStatus','ログインできません。研究者ID・パスワードを確認してください。',true);}}
 async function showPanel(){try{await api('/api/management/me');$('login').style.display='none';$('panel').style.display='block';await loadAnalysis();}catch{$('login').style.display='block';$('panel').style.display='none';}}

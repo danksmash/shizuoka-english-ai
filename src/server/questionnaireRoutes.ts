@@ -4,6 +4,8 @@ import { getDocument } from './firestore';
 import { buildPersonaChoiceReasonAnalysis, getPersonaChoiceReasonRecords } from './personaChoiceReasonAnalysis';
 import { buildQuestionnaireDescriptiveStatistics } from './questionnaireDescriptive';
 import { buildQuestionnaireLmmTrialBundle } from './questionnaireLmmTrial';
+import { buildWpmTrial } from './wpmLmmTrial';
+import { loadWpmStudySessions } from './researchStreamingExportRuntime';
 import { buildQuestionnaireTimingAudit } from './questionnaireTimingAudit';
 import { getAllStudySchedules } from './studySchedulePersistence';
 import {
@@ -126,11 +128,25 @@ router.post('/questionnaire/analysis', requireManagementRole(['researcher']), as
   }
 });
 
-router.post('/questionnaire/lmm-trial', requireManagementRole(['researcher']), async (_req, res) => {
+let wpmRead: ReturnType<typeof loadWpmStudySessions> | undefined;
+
+router.post('/questionnaire/lmm-trial', requireManagementRole(['researcher']), async (req, res) => {
   try {
-    const records = await getAllQuestionnaireRecords();
     res.setHeader('Cache-Control', 'no-store');
-    return res.json({ success: true, ...buildQuestionnaireLmmTrialBundle(records) });
+    const scope = req.body?.scope ?? 'all';
+    if (!['all', 'grade5', 'grade6'].includes(scope) ||
+        !['questionnaire', 'wpm'].includes(req.body?.dataset ?? 'questionnaire')) {
+      return res.status(400).json({ success: false, error: 'INVALID_LMM_REQUEST' });
+    }
+    if (req.body?.dataset === 'wpm') {
+      // Share concurrent reads only. No session data is cached after completion.
+      wpmRead ??= loadWpmStudySessions().finally(() => { wpmRead = undefined; });
+      const { rows, schedules } = await wpmRead;
+      return res.json({ success: true, generatedAt: new Date().toISOString(),
+        wpm: buildWpmTrial(rows, schedules, scope, req.body.activeOnly === true) });
+    }
+    const records = await getAllQuestionnaireRecords();
+    return res.json({ success: true, ...buildQuestionnaireLmmTrialBundle(records, scope) });
   } catch (error: any) {
     console.error('Questionnaire LMM trial failed', { message: error?.message });
     return res.status(503).json({ success: false, error: 'QUESTIONNAIRE_LMM_TRIAL_UNAVAILABLE' });
