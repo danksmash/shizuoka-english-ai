@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { buildQuestionnaireLmmTrial } from '../src/server/questionnaireLmmTrial';
+import { buildWpmTrial } from '../src/server/wpmLmmTrial';
+import { buildQuestionnaireLmmTrial, buildQuestionnaireLmmTrialBundle } from '../src/server/questionnaireLmmTrial';
 import { buildQuestionnaireTimingAudit } from '../src/server/questionnaireTimingAudit';
 import {
   QUESTIONNAIRE_INSTRUMENT_VERSION,
@@ -147,6 +148,63 @@ assert.equal(duplicateFit.duplicateWaveKeys, 1);
 assert.equal(duplicateFit.nObservations, 35);
 assert.equal(duplicateFit.complete3, 11);
 assert.equal(duplicateFit.partialParticipants, 1);
+
+assert.equal(duplicateFit.duplicateRows, 2);
+assert.equal(grouped.schools.length, 2);
+assert.equal(grouped.schools[0].condition, 'intervention');
+assert.equal(grouped.schools[1].condition, 'comparison');
+for (const school of grouped.schools) {
+  assert.deepEqual(school.means.map(m => m.n), [12, 12, 12]);
+  for (const m of school.means) {
+    assert.ok(m.ciLow! < m.estimate! && m.ciHigh! > m.estimate!);
+  }
+  assertClose(school.changes[2].estimate, school.means[2].estimate! - school.means[0].estimate!, 2e-6, 'within-school change');
+  for (const c of school.changes) assert.ok(c.pHolm! >= c.p! && c.pHolm! <= 1);
+}
+assertClose(grouped.schools[0].changes[1].estimate! - grouped.schools[1].changes[1].estimate!,
+  primary.estimate!, 2e-6, 'difference of changes');
+assert.equal(buildQuestionnaireLmmTrial(twoGroup, 'attitude', 'grade6').status, 'insufficient_data');
+const bothGrades = [...interventionOnly, ...twoGroup.map(row => ({
+  ...row, researchId: 'G6-' + row.researchId, gradeLevel: 6 as const,
+}))];
+const fifth = buildQuestionnaireLmmTrialBundle(bothGrades, 'grade5');
+assert.equal(fifth.primary.nParticipants, 12);
+assert.equal(fifth.primary.schools.length, 1);
+assert.equal(fifth.persistence.metric, 'persistence');
+assert.equal(fifth.self_regulation.metric, 'self_regulation');
+const sixth = buildQuestionnaireLmmTrialBundle(bothGrades, 'grade6');
+assert.equal(sixth.secondary.nParticipants, 24);
+assert.equal(sixth.secondary.schools.length, 2);
+assertClose(sixth.primary.contrasts[1].se, primary.se!, 1e-6, 'sixth grade reference SE');
+
+const sessions = ['intervention', 'comparison'].flatMap((condition, group) =>
+  Array.from({ length: 8 }, (_, day) => Array.from({ length: 8 }, (_, child) => ({
+    formal_study_participant: 1, lesson_context_inferred: 'in_lesson', session_completed: 1,
+    class_id: group ? '6-C1' : '6-2', grade_level: 6, school_condition: condition,
+    research_id: condition + child, local_date: '2026-10-0' + (day + 1),
+    analysis_period: group ? '' : day < 4 ? 'period1' : day < 6 ? 'period2' : 'period3',
+    duration_quality: 'valid', duration_quality_reason: day ? 'measured_active_time' : 'legacy_plausible_duration',
+    data_quality_flag: 'complete', child_total_words: 10 + child + (day + child) % 3 + day,
+    analysis_duration_seconds: day % 2 ? 120 : 60,
+  }))).flat());
+const dates = ['6-C1', '6-2'].map(classId => ({ classId, appStartDate: '2026-10-01', exchangeDate: '2026-10-08' }));
+const wpm = buildWpmTrial([...sessions,
+  { ...sessions[0], lesson_context_inferred: 'outside_lesson' },
+  { ...sessions[0], duration_quality: 'invalid' },
+  { ...sessions[0], analysis_duration_seconds: 0 },
+  { ...sessions[0], session_completed: 0 },
+  { ...sessions[0], data_quality_flag: 'missing_core' },
+], dates, 'grade6', false);
+assert.equal(wpm.status, 'ok');
+assert.equal(wpm.sessions, 128);
+assert.equal(wpm.nObservations, 48);
+assert.equal(wpm.complete3, 16);
+assert.equal(wpm.legacy, 16);
+assert.equal(buildWpmTrial(sessions, dates, 'all', true).sessions, 112);
+assertClose(wpm.contrasts[2].estimate, 0, 1e-6, 'matching period changes');
+const first = sessions.slice(0, 32).reduce((sum, r) => sum + r.child_total_words, 0) / (8 * 6);
+assertClose(wpm.schools[1].means[0].estimate, first, 1e-6, 'weighted words per minute');
+assert.ok(!JSON.stringify(wpm).includes('intervention0'));
 
 const schedules: StudyScheduleRecord[] = [{
   classId: '5-1',

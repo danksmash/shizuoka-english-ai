@@ -158,6 +158,29 @@ export function buildStreamingRowsForPage(
   return buildFastStreamingRowsForPage(pageSessions, preparation, schedules, studyPhase, exportQuery, dataset);
 }
 
+// Reuse the formal session export without building CSV, utterance or expression
+// payloads. Discard each page of histories immediately after projection.
+export async function loadWpmStudySessions() {
+  const [records, schedules] = await Promise.all([getStudentRecordsForManagement(), getAllStudySchedules()]);
+  const students = new Map(records.map(student => [student.studentId, student]));
+  const phase = normalizeStudyPhaseFilter(undefined);
+  const query = normalizeFormalResearchExportQuery({ dataScope: 'main', schoolCondition: 'all' });
+  const preparation = await prepareProductionExport(students, schedules, phase);
+  const rows: Row[] = [];
+  for await (const page of fullSessionPages(students)) {
+    for (const row of buildStreamingRowsForPage(page, preparation, schedules, phase, query, 'sessions')) {
+      if (row.lesson_context_inferred !== 'in_lesson') continue;
+      const { research_id, class_id, school_condition, grade_level, formal_study_participant,
+        lesson_context_inferred, local_date, local_start_time, analysis_period, duration_quality,
+        duration_quality_reason, session_completed, data_quality_flag, analysis_duration_seconds, child_total_words } = row;
+      rows.push({ research_id, class_id, school_condition, grade_level, formal_study_participant,
+        lesson_context_inferred, local_date, local_start_time, analysis_period, duration_quality,
+        duration_quality_reason, session_completed, data_quality_flag, analysis_duration_seconds, child_total_words });
+    }
+  }
+  return { rows, schedules };
+}
+
 function csvCell(value: unknown, protectLeadingWhitespace: boolean): string {
   const numeric = typeof value === 'number' && Number.isFinite(value);
   const original = value === null || value === undefined ? '' : String(value);

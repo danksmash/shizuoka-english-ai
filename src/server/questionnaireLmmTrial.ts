@@ -1,8 +1,14 @@
-import type { QuestionnaireRecord, QuestionnaireWave } from './questionnaireResearch';
+import type { QuestionnaireMetricKey, QuestionnaireRecord, QuestionnaireWave } from './questionnaireResearch';
 
-export type QuestionnaireLmmMetric = 'l2wtc' | 'attitude';
+export type QuestionnaireLmmMetric = QuestionnaireMetricKey | 'wpm';
+export type LmmScope = 'all' | 'grade5' | 'grade6';
+const labels = {
+  l2wtc: 'L2 WTC', attitude: '主体的に学習に取り組む態度',
+  persistence: '粘り強さ', self_regulation: '学習の自己調整', wpm: 'WPM（語／分）',
+};
 
-interface TrialObservation {
+export interface TrialObservation {
+  grade: number;
   researchId: string;
   wave: QuestionnaireWave;
   condition: 'intervention' | 'comparison';
@@ -35,6 +41,7 @@ export interface QuestionnaireLmmContrast {
   ciLow: number | null;
   ciHigh: number | null;
   interpretation: string;
+  pHolm?: number | null;
 }
 
 export interface QuestionnaireLmmTrialMetricResult {
@@ -55,6 +62,13 @@ export interface QuestionnaireLmmTrialMetricResult {
   randomInterceptVariance: number | null;
   residualVariance: number | null;
   contrasts: QuestionnaireLmmContrast[];
+  scope: LmmScope;
+  duplicateRows: number;
+  schools: Array<{
+    condition: TrialObservation['condition'];
+    means: Array<{ wave: QuestionnaireWave; n: number; estimate: number | null; se: number | null; ciLow: number | null; ciHigh: number | null }>;
+    changes: QuestionnaireLmmContrast[];
+  }>;
   note: string;
 }
 
@@ -73,24 +87,18 @@ function normalCdf(x: number): number {
   return 0.5 * (1 + erf);
 }
 
-function metricValue(record: QuestionnaireRecord, metric: QuestionnaireLmmMetric): number {
-  return metric === 'l2wtc' ? record.l2wtcMean : record.attitudeMean;
+function metricValue(record: QuestionnaireRecord, metric: QuestionnaireMetricKey): number {
+  return {
+    l2wtc: record.l2wtcMean, attitude: record.attitudeMean,
+    persistence: record.persistenceMean, self_regulation: record.selfRegulationMean,
+  }[metric];
 }
 
 function recordCondition(record: QuestionnaireRecord): 'intervention' | 'comparison' {
   return record.schoolCondition === 'comparison' ? 'comparison' : 'intervention';
 }
 
-function duplicateWaveKeyCount(records: QuestionnaireRecord[]): number {
-  const counts = new Map<string, number>();
-  for (const record of records) {
-    const key = `${record.researchId}|${record.surveyWave}`;
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  return [...counts.values()].filter((count) => count > 1).length;
-}
-
-function uniqueObservations(records: QuestionnaireRecord[], metric: QuestionnaireLmmMetric): TrialObservation[] {
+function uniqueObservations(records: QuestionnaireRecord[], metric: QuestionnaireMetricKey) {
   const grouped = new Map<string, QuestionnaireRecord[]>();
   for (const record of records) {
     const key = `${record.researchId}|${record.surveyWave}`;
@@ -99,19 +107,26 @@ function uniqueObservations(records: QuestionnaireRecord[], metric: Questionnair
     grouped.set(key, list);
   }
   const out: TrialObservation[] = [];
+  let duplicateWaveKeys = 0;
+  let duplicateRows = 0;
   for (const list of grouped.values()) {
-    if (list.length !== 1) continue;
+    if (list.length !== 1) {
+      duplicateWaveKeys++;
+      duplicateRows += list.length;
+      continue;
+    }
     const record = list[0];
     const value = metricValue(record, metric);
     if (!Number.isFinite(value)) continue;
     out.push({
+      grade: record.gradeLevel,
       researchId: record.researchId,
       wave: record.surveyWave,
       condition: recordCondition(record),
       value,
     });
   }
-  return out;
+  return { observations: out, duplicateWaveKeys, duplicateRows };
 }
 
 function cholesky(matrix: number[][]): number[][] | null {
@@ -287,11 +302,47 @@ function contrast(fit: LmmFit, vector: number[], id: QuestionnaireLmmContrast['i
     estimate: round6(estimate),
     se: round6(se),
     z: round6(z),
-    p: round6(Math.max(0, Math.min(1, p))),
+    p: Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : null,
     ciLow: round6(estimate - 1.96 * se),
     ciHigh: round6(estimate + 1.96 * se),
     interpretation,
   };
+}
+
+// Holm family = the three intervals for this metric, population and estimand.
+function adjust(rows: QuestionnaireLmmContrast[]) {
+  let maximum = 0;
+  const sorted = rows.filter(row => row.p !== null).sort((a, b) => a.p! - b.p!);
+  sorted.forEach((row, i) => {
+    maximum = Math.max(maximum, (rows.length - i) * row.p!);
+    row.pHolm = Math.min(1, maximum);
+  });
+  return rows;
+}
+
+function design(wave: QuestionnaireWave, condition: TrialObservation['condition'], grouped: boolean) {
+  const mid = Number(wave === WAVES[1]);
+  const post = Number(wave === WAVES[2]);
+  const group = Number(condition === 'intervention');
+  return grouped ? [1, mid, post, group, mid * group, post * group] : [1, mid, post];
+}
+
+function schoolEstimates(fit: LmmFit, rows: TrialObservation[], grouped: boolean, metric: QuestionnaireLmmMetric) {
+  const periods = metric === 'wpm' ? ['初期', '中期', '終期'] : ['事前', '中間', '事後'];
+  const conditions: TrialObservation['condition'][] = grouped ? ['intervention', 'comparison'] : ['intervention'];
+  return conditions.map(condition => {
+    const x = WAVES.map(wave => design(wave, condition, grouped));
+    const means = WAVES.map((wave, i) => {
+      const estimate = dot(x[i], fit.beta);
+      const se = Math.sqrt(quadratic(x[i], fit.covariance));
+      const n = rows.filter(r => r.wave === wave && r.condition === condition).length;
+      return { wave, n, estimate: round6(estimate), se: round6(se),
+        ciLow: round6(estimate - 1.96 * se), ciHigh: round6(estimate + 1.96 * se) };
+    });
+    const change = (i: number, j: number, id: QuestionnaireLmmContrast['id']) =>
+      contrast(fit, x[j].map((v, k) => v - x[i][k]), id, periods[i] + '→' + periods[j], '校内の推定変化量');
+    return { condition, means, changes: adjust([change(0, 1, 'pre_mid'), change(1, 2, 'mid_post'), change(0, 2, 'pre_post')]) };
+  });
 }
 
 function buildBlocks(observations: TrialObservation[], groupMode: boolean): SubjectBlock[] {
@@ -303,13 +354,7 @@ function buildBlocks(observations: TrialObservation[], groupMode: boolean): Subj
   }
   return [...bySubject.entries()].map(([researchId, list]) => ({
     researchId,
-    rows: list.map((observation) => {
-      const mid = observation.wave === 'mid_pre_reveal' ? 1 : 0;
-      const post = observation.wave === 'post_pre_exchange' ? 1 : 0;
-      if (!groupMode) return { x: [1, mid, post], y: observation.value };
-      const group = observation.condition === 'intervention' ? 1 : 0;
-      return { x: [1, mid, post, group, mid * group, post * group], y: observation.value };
-    }),
+    rows: list.map(row => ({ x: design(row.wave, row.condition, groupMode), y: row.value })),
   }));
 }
 
@@ -347,7 +392,7 @@ function analysisCaveat(
 ): string {
   const notes = [
     '欠測値の補完は行わず、取得できている反復観測を使用します。',
-    `3時点未完備 ${counts.partialParticipants}人、重複wave除外 ${duplicateWaveKeys}件です。`,
+    `3時点未完備 ${counts.partialParticipants}人、重複した児童・時点 ${duplicateWaveKeys}組です。`,
     '推論はWald z近似による試験値で、最終分析ではR等の標準統計ソフトで再検証します。',
   ];
   if (groupMode) {
@@ -365,16 +410,29 @@ function emptyContrasts(groupMode: boolean): QuestionnaireLmmContrast[] {
   ];
 }
 
-export function buildQuestionnaireLmmTrial(records: QuestionnaireRecord[], metric: QuestionnaireLmmMetric): QuestionnaireLmmTrialMetricResult {
-  const duplicateWaveKeys = duplicateWaveKeyCount(records);
-  const observations = uniqueObservations(records, metric);
+export function inLmmScope(scope: LmmScope, grade: number, condition: TrialObservation['condition']) {
+  if (scope === 'grade5') return grade === 5 && condition === 'intervention';
+  return scope === 'all' || grade === 6;
+}
+
+export function buildQuestionnaireLmmTrial(records: QuestionnaireRecord[], metric: QuestionnaireMetricKey, scope: LmmScope = 'all') {
+  const selected = records.filter(r => inLmmScope(scope, r.gradeLevel, recordCondition(r)));
+  const { observations, duplicateWaveKeys, duplicateRows } = uniqueObservations(selected, metric);
+  return fitTrial(observations, metric, scope, duplicateWaveKeys, duplicateRows);
+}
+
+export function fitTrial(
+  observations: TrialObservation[], metric: QuestionnaireLmmMetric, scope: LmmScope,
+  duplicateWaveKeys = 0, duplicateRows = 0,
+): QuestionnaireLmmTrialMetricResult {
   const counts = participantCounts(observations);
-  const comparisonStarted = observations.some((observation) => observation.condition === 'comparison');
+  const comparisonStarted = scope === 'grade6' || observations.some((observation) => observation.condition === 'comparison');
   const groupMode = counts.interventionParticipants >= 2 && counts.comparisonParticipants >= 2;
   const mode: QuestionnaireLmmTrialMetricResult['mode'] = (groupMode || comparisonStarted) ? 'group_time' : 'intervention_time_only';
   const common = {
     metric,
-    metricLabel: metric === 'l2wtc' ? 'L2 WTC' : '主体的に学習に取り組む態度',
+    metricLabel: labels[metric],
+    scope, duplicateRows, schools: [],
     mode,
     nParticipants: counts.nParticipants,
     complete3: counts.complete3,
@@ -417,7 +475,10 @@ export function buildQuestionnaireLmmTrial(records: QuestionnaireRecord[], metri
   const nObservations = modelObservations.length;
   const minimumObservations = parameterCount + 4;
 
-  if (nObservations < minimumObservations || blocks.length < 3) {
+  if (nObservations < minimumObservations || blocks.length < 3 ||
+      !blocks.some(block => block.rows.length > 1) ||
+      !WAVES.every(wave => observations.some(r => r.condition === 'intervention' && r.wave === wave)
+        && (!groupMode || observations.some(r => r.condition === 'comparison' && r.wave === wave)))) {
     return {
       ...common,
       status: 'insufficient_data',
@@ -462,17 +523,20 @@ export function buildQuestionnaireLmmTrial(records: QuestionnaireRecord[], metri
     nObservations,
     randomInterceptVariance: round6(fit.randomInterceptVariance),
     residualVariance: round6(fit.residualVariance),
-    contrasts,
+    schools: schoolEstimates(fit, modelObservations, groupMode, metric),
+    contrasts: adjust(contrasts),
     note: `${groupMode
       ? 'ランダム切片LMMによるオンデマンド試験分析です。主要contrastはMid→Postの学校間変化差です。'
       : '比較校データ未導入のため、実践校内の時期変化だけを参考表示しています。学校間の主要仮説は比較校データ導入後に表示します。'} ${analysisCaveat(counts, duplicateWaveKeys, groupMode)}`,
   };
 }
 
-export function buildQuestionnaireLmmTrialBundle(records: QuestionnaireRecord[]) {
+export function buildQuestionnaireLmmTrialBundle(records: QuestionnaireRecord[], scope: LmmScope = 'all') {
   return {
     generatedAt: new Date().toISOString(),
-    primary: buildQuestionnaireLmmTrial(records, 'l2wtc'),
-    secondary: buildQuestionnaireLmmTrial(records, 'attitude'),
+    primary: buildQuestionnaireLmmTrial(records, 'l2wtc', scope),
+    secondary: buildQuestionnaireLmmTrial(records, 'attitude', scope),
+    persistence: buildQuestionnaireLmmTrial(records, 'persistence', scope),
+    self_regulation: buildQuestionnaireLmmTrial(records, 'self_regulation', scope),
   };
 }
