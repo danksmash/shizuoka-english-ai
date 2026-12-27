@@ -125,7 +125,7 @@ async function load(){try{const d=await api('/api/management/research-rq1/status
 function render(){if(!current)return;const c=current.config||{},n=current.counts||{};$('mParticipants').textContent=n.participants??0;$('mIntervention').textContent=n.intervention??0;$('mComparison').textContent=n.comparison??0;$('mMapped').textContent=n.mapped??0;$('mMissing').textContent=n.missing??0;$('mAuto').textContent=n.randomizedComparison??0;$('configText').innerHTML='状態 <span class="pill '+(c.status==='frozen'?'frozen':'warn')+'">'+esc(c.status||'draft')+'</span> ／ revision '+esc(c.revision??0)+(c.frozenAt?' ／ 固定 '+esc(c.frozenAt):'');
   renderPreflight(current.preflight);updateTargetButtons();
   const sums=Array.isArray(c.allocationGradeSummaries)?c.allocationGradeSummaries:[];const sumText=sums.map(s=>' '+esc(s.gradeLevel)+'年：実践校'+esc(s.interventionN)+'人 → 比較校'+esc(s.comparisonN)+'人').join(' ／ ');const seed=c.allocationSeed?esc(c.allocationSeed):'未生成';const inputState=current.allocationInputMatches?'入力条件一致':'入力条件未一致・再割付が必要';$('allocationText').innerHTML='<b>比較校自動割付</b>：'+(current.allocationReady?'完了':'未完了')+' ／ seed <code>'+seed+'</code>'+(c.allocationGeneratedAt?' ／ 割付日時 '+esc(c.allocationGeneratedAt):'')+' ／ '+esc(inputState)+(sumText?' ／'+sumText:'');
-  if(current.formalReady)status('statusText','RQ1-A（来校国籍群）とRQ1-B（担当国）の両方を正式分析できる状態です。');else if(c.status==='frozen')status('statusText','Phase 2の来校国籍群分析は出力できます。Phase 3担当国表は固定済みですが監査不一致があるため確認してください。',true);else if(!current.allocationReady)status('statusText','Phase 2の来校国籍群分析は出力できます。Phase 3の担当相手が確定した後に担当国の自動割付・固定を行ってください。');else status('statusText','Phase 2分析は出力可能です。Phase 3担当国の自動割付は完了しており、固定するとRQ1-Bも正式化できます。');
+  if(current.formalReady)status('statusText','対応国表は固定済みです。ZIP出力時に授業日と各分析期間の有効選択を照合します。');else if(c.status==='frozen')status('statusText','Phase 2の来校国籍群分析は出力できます。Phase 3担当国表は固定済みですが監査不一致があるため確認してください。',true);else if(!current.allocationReady)status('statusText','Phase 2の来校国籍群分析は出力できます。Phase 3の担当相手が確定した後に担当国の自動割付・固定を行ってください。');else status('statusText','Phase 2分析は出力可能です。Phase 3担当国の自動割付は完了しており、固定後に分析期間の確認が必要です。');
   $('targetRows').innerHTML=(current.participants||[]).map(r=>{const intervention=r.schoolCondition==='intervention';return '<tr><td><span class="pill">'+(intervention?'実践校':'比較校')+'</span></td><td>'+esc(r.gradeLevel||'')+'</td><td>'+esc(r.classId)+'</td><td>'+esc(r.researchId)+'</td><td>'+esc(intervention?(r.assignedPartnerCountry||'未設定'):'—')+'</td><td><b>'+esc(r.targetCountry||'未設定')+'</b></td><td>'+esc(sourceLabel(r.targetSource))+(r.interventionMismatch?'<div class="pill warn">現在担当国と不一致</div>':'')+'</td><td>'+esc(r.targetRevision||0)+'</td><td class="muted">'+esc(r.targetNote||'')+'</td></tr>';}).join('');
 }
 function updateTargetButtons(){
@@ -249,7 +249,11 @@ async function downloadRq1Bundle() {
     link.href = URL.createObjectURL(blob);
     link.hidden = false;
     link.click();
-    status('downloadStatus', 'ZIPの準備ができました。保存が始まらない場合は「ZIPを保存」を押してください。');
+    const readiness = response.headers.get('X-RQ1-Readiness');
+    const alerts = {calendar:'比較校の授業日が未登録、ログと不一致、または有効選択がない日があります。日程管理とZIP内の comparison_lesson_audit を確認してください。',
+      coverage:'必要な分析期間に判定可能な選択がありません。',targets:'対応国表の固定・監査が必要です。'};
+    if (readiness === 'ready') status('downloadStatus', '授業日・両校の期間別データ・対応国表を確認しました。ZIPを保存できます。');
+    else status('downloadStatus', '確認用ZIPです。'+(alerts[readiness] || '分析期間の検証結果を取得できませんでした。'), true);
   } catch (error) {
     const detail = error.message === 'RQ1_ZIP_INCOMPLETE' ? 'ZIPが途中で切れているか、必要なファイルが不足しています。'
       : error.message.startsWith('HTTP ') ? 'サーバーがエラーを返しました（' + error.message + '）。'

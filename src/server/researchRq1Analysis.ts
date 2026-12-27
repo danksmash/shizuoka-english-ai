@@ -51,9 +51,9 @@ export interface Rq1AnalysisParticipant {
 
 type Row = Record<string, any>;
 
-function phaseId(localDate: string, schedule: StudyScheduleRecord | undefined, condition: string) {
+function phaseId(localDate: string, schedule: StudyScheduleRecord | undefined, condition: string, started?: unknown) {
   if (!schedule || condition === 'comparison') return '';
-  const phase = phaseForLocalDate(localDate, schedule);
+  const phase = phaseForLocalDate(localDate, schedule, started);
   if (phase === 'unknown_virtual_other') return 'phase1';
   if (phase === 'anticipated_other') return 'phase2';
   if (phase === 'identified_real_other') return 'phase3';
@@ -146,8 +146,8 @@ export function buildRq1ChoiceRowsFromSessionRows(args: {
     const localDate = String(session.local_date || '');
     const classId = String(session.class_id || participant.classId || '');
     const schedule = scheduleByClass.get(classId);
-    const analysisPeriod = schedule ? analysisPeriodForLocalDate(localDate, schedule) : '';
-    const studyPhase = phaseId(localDate, schedule, participant.schoolCondition);
+    const analysisPeriod = schedule ? analysisPeriodForLocalDate(localDate, schedule, session.local_started_at) : '';
+    const studyPhase = phaseId(localDate, schedule, participant.schoolCondition, session.local_started_at);
     const analysisSession = analysisBySession.get(sessionId);
     const finalLessonContext = String(analysisSession?.lesson_context_final || session.lesson_context_inferred || 'unknown');
     const targetCountry = canonicalRq1Country(participant.targetCountry);

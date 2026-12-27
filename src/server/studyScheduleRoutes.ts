@@ -73,7 +73,7 @@ function isComparisonClassId(classId: string): boolean {
 
 function configuredFieldCount(schedule: StudyScheduleRecord, schoolCondition: 'intervention' | 'comparison'): number {
   if (schoolCondition === 'comparison') {
-    return [schedule.appStartDate, schedule.nationalityRevealDate, schedule.videoViewDate, schedule.exchangeDate].filter(Boolean).length;
+    return [schedule.appStartDate, schedule.nationalityRevealDate, schedule.analysisLessons, schedule.exchangeDate].filter(Boolean).length;
   }
   return [
     schedule.appStartDate,
@@ -172,7 +172,7 @@ async function buildLinkageAudit() {
     let mainReflections = 0;
     for (const session of classSessions) {
       const localDate = sessionLocalDate(session);
-      if (classCondition === 'intervention') sessionPhases[phaseForLocalDate(localDate, schedule)] += 1;
+      if (classCondition === 'intervention') sessionPhases[phaseForLocalDate(localDate, schedule, session.startedAt)] += 1;
       if (researchDataScopeForRow({
         class_id: classId,
         local_date: localDate,
@@ -280,7 +280,7 @@ async function buildLinkageCsv(): Promise<string> {
         school_condition: comparison ? 'comparison' : 'intervention',
         study_start_date: session.studyStartDate || '',
       }),
-      study_phase: comparison ? '' : phaseForLocalDate(localDate, schedule), analysis_period: analysisPeriodForLocalDate(localDate, schedule), schedule_revision: schedule.revision,
+      study_phase: comparison ? '' : phaseForLocalDate(localDate, schedule, session.startedAt), analysis_period: analysisPeriodForLocalDate(localDate, schedule, session.startedAt), schedule_revision: schedule.revision,
       app_start_date: schedule.appStartDate, nationality_reveal_date: schedule.nationalityRevealDate,
       announced_visitor_countries: schedule.announcedVisitorCountries.join('|'),
       announced_visitor_country_counts: schedule.announcedVisitorCountries.map((country) => `${country}:${schedule.announcedVisitorCountryCounts[country] || 1}`).join('|'),

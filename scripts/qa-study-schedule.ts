@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { isSupportedResearchIdFormat } from '../src/server/researchIdFormat';
 import {
   analysisPeriodForLocalDate,
+  validateLessonPlan, validatePreExchangeWindow, auditLessonCoverage,
   identifiedOtherStartDate,
   phaseForLocalDate,
   validateStudyScheduleOrder,
@@ -194,5 +195,41 @@ assert.ok(page.includes("timeZone:'Asia/Tokyo'"));
 assert.ok(!page.includes('}}{.audit-grid'));
 assert.ok(page.includes('/api/management/study-schedules/assignments'));
 assert.ok(!page.includes('student_id'));
+
+const comparison = { ...schedule, classId: '6-C1', appStartDate: '2026-10-06',
+  nationalityRevealDate: '2026-10-19', videoViewDate: '', assignmentRevealDate: '', exchangeDate: '2026-11-16' };
+const lessonDays = ['10-06','10-09','10-15','10-19','10-26','10-30','11-12','11-16'].map(d => '2026-'+d);
+assert.deepEqual(lessonDays.map(d => analysisPeriodForLocalDate(d, comparison)),
+  ['period1','period1','period1','period1','period2','period2','period3','period3']);
+for (const day of ['2026-10-05','2026-11-17','2026-10-32']) assert.equal(analysisPeriodForLocalDate(day, comparison), '');
+assert.equal(analysisPeriodForLocalDate(lessonDays[0], { ...comparison, analysisLessons: null }), '');
+assert.equal(analysisPeriodForLocalDate(lessonDays[0], { ...comparison, classId: '5-C2' }), '');
+const plan = { period1: ['2027-01-10'], period2: ['2027-01-13'], period3: ['2027-02-01'] };
+const future = { ...comparison, classId: '5-C2', appStartDate: plan.period1[0],
+  analysisLessons: validateLessonPlan(plan, plan.period1[0]), revision: 1, updatedAt: '', updatedBy: '',
+  announcedVisitorCountryCounts: {}, history: [] };
+assert.equal(analysisPeriodForLocalDate('2027-02-01',future),'period3');
+assert.equal(analysisPeriodForLocalDate('2027-02-02',future),'');
+for(const dates of [[],['2027-02-29'],['2027-01-10'],['2027-01-09'],['2027-03-01']]){
+  assert.throws(()=>validateLessonPlan({...plan, period2:dates},future.appStartDate),/INVALID_ANALYSIS/);
+}
+assert.throws(()=>validateLessonPlan(plan,'2026-01-01'),/INVALID_ANALYSIS_START/);
+const rows = Object.entries(plan).map(([analysis_period,days])=>({analysis_period,local_date:days[0],selection_included:1,lesson_context_final:'in_lesson'}));
+assert.equal(auditLessonCoverage(future,rows).ready,true);
+assert.equal(auditLessonCoverage(future,rows.slice(1)).ready,false);
+assert.equal(auditLessonCoverage(future,[...rows,{...rows[0],local_date:'2027-01-15'}]).ready,false);
+assert.equal(auditLessonCoverage(future,rows.map(r=>({...r,selection_included:0}))).ready,false);
+const finalLesson = { ...schedule, classId:'6-1', exchangeDate:'2026-11-20' };
+for(const [stamp,included] of [['08:23:59',false],['08:24:00',true],['08:39:59',true],['08:40:00',false]] as const){
+  const start = finalLesson.exchangeDate+' '+stamp;
+  assert.equal(analysisPeriodForLocalDate(finalLesson.exchangeDate,finalLesson,start),included?'period3':'');
+  assert.equal(phaseForLocalDate(finalLesson.exchangeDate,finalLesson,start),included?'identified_real_other':'exchange_or_after');
+}
+assert.equal(analysisPeriodForLocalDate(finalLesson.exchangeDate,finalLesson,'2026-11-19T23:30:00Z'),'period3');
+assert.equal(analysisPeriodForLocalDate(finalLesson.exchangeDate,finalLesson),'');
+assert.equal(analysisPeriodForLocalDate(finalLesson.exchangeDate,{...finalLesson,preExchangeWindow:''},'2026-11-20 08:30:00'),'');
+assert.throws(()=>validatePreExchangeWindow('08:40-08:30',finalLesson.exchangeDate),/INVALID_PRE/);
+assert.throws(()=>validatePreExchangeWindow('25:00-26:00',finalLesson.exchangeDate),/INVALID_PRE/);
+assert.ok(page.includes('data-plan=') && page.includes('data-key="preExchangeWindow"'));
 
 console.log('Study 1 class schedule QA: PASS');

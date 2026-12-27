@@ -5,7 +5,7 @@ import { requireManagementRole, type AuthenticatedRequest } from './auth';
 import { getStudentRecordsForManagement, managementSessionsWithAssignments } from './persistence';
 import { buildResearchAnalysisExportSessionRows, projectResearchAnalysisSessionPage } from './researchDashboard';
 import { readResearchSessionPage } from './researchExportPaging';
-import { getAllStudySchedules } from './studySchedulePersistence';
+import { auditLessonCoverage, getAllStudySchedules } from './studySchedulePersistence';
 import { buildAnalysisSessionRowsFromExportRows } from './researchAnalysisSessions';
 import {
   freezeRq1TargetTable,
@@ -166,7 +166,7 @@ async function formalData() {
   });
   const periodSummary = buildRq1PeriodSummaryRows(choices, participants);
   const transitions = buildRq1TransitionRows(choices, participants);
-  return { targetStatus, choices, periodSummary, transitions };
+  return { targetStatus, choices, periodSummary, transitions, schedules };
 }
 
 function crc32(buffer: Buffer): number {
@@ -345,7 +345,7 @@ router.get('/research-rq1/persona_transition.csv', requireManagementRole(['resea
 
 router.get('/research-rq1/bundle.zip', requireManagementRole(['researcher']), async (_req, res) => {
   try {
-    const { targetStatus, choices, periodSummary, transitions } = await formalData();
+    const { targetStatus, choices, periodSummary, transitions, schedules } = await formalData();
     const exportedAt = new Date().toISOString();
     const files = [
       { name: 'rq1_target_table.csv', content: targetTableCsv(targetStatus) },
@@ -363,10 +363,23 @@ router.get('/research-rq1/bundle.zip', requireManagementRole(['researcher']), as
           visitor: rows.filter((row) => row.visitor_match === 0 || row.visitor_match === 1).length,
           assigned: rows.filter((row) => row.assigned_target_reference_match === 0 || row.assigned_target_reference_match === 1).length };
       }));
-    const visitorReady = coverage.filter((cell) => cell.period !== 'period3').every((cell) => cell.visitor > 0);
-    const assignedReady = coverage.filter((cell) => cell.period !== 'period1').every((cell) => cell.assigned > 0);
+    const comparisonClasses = [...new Set(targetStatus.participants
+      .filter((row) => row.schoolCondition === 'comparison').map((row) => row.classId))];
+    const lessonAudit = comparisonClasses.map((classId) => ({
+      classId, ...auditLessonCoverage(schedules.find((item) => item.classId === classId),
+        choices.filter((row) => row.class_id === classId)),
+    }));
+    const lessonsReady = lessonAudit.length > 0 && lessonAudit.every((row) => row.ready);
+    const visitorReady = lessonsReady && coverage.filter((cell) => cell.period !== 'period3').every((cell) => cell.visitor > 0);
+    const assignedReady = lessonsReady && coverage.filter((cell) => cell.period !== 'period1').every((cell) => cell.assigned > 0);
     const manifest = {
       analysis_period_coverage: coverage,
+      comparison_lesson_audit: lessonAudit,
+      analysis_period_rule: 'v2: JST session start. Comparison lesson periods independent of survey dates. Optional pre-exchange lesson window [start,end).',
+      study_schedule_snapshot: Object.fromEntries(schedules.map(({ classId, revision, appStartDate, nationalityRevealDate,
+        videoViewDate, assignmentRevealDate, exchangeDate, analysisLessons, preExchangeWindow }) =>
+        [classId, { revision, appStartDate, nationalityRevealDate, videoViewDate, assignmentRevealDate, exchangeDate,
+          analysisLessons: analysisLessons ?? null, preExchangeWindow: preExchangeWindow || '' }])),
       export_id: `rq1_export_${Date.now()}`,
       exported_at: exportedAt,
       target_table_status: targetStatus.config.status,
@@ -387,6 +400,8 @@ router.get('/research-rq1/bundle.zip', requireManagementRole(['researcher']), as
       rule: 'Phase 1→2 visitor-set analysis is available once class visitor-country sets are configured. Final Phase 2→3 assigned-country inference requires a frozen target-country table. Raw session assignment snapshots are never backfilled.',
     };
     const zip = buildStoredZip([...files, { name: 'rq1_manifest.json', content: JSON.stringify(manifest, null, 2) }]);
+    res.setHeader('X-RQ1-Readiness', !lessonsReady ? 'calendar' : !visitorReady || !assignedReady ? 'coverage'
+      : !targetStatus.formalReady ? 'targets' : 'ready');
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Disposition', 'attachment; filename="rq1-analysis-bundle.zip"');

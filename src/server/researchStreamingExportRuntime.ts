@@ -299,6 +299,9 @@ function scheduleSnapshot(schedules: StudyScheduleRecord[]) {
     nationalityRevealDate: schedule.nationalityRevealDate,
     videoViewDate: schedule.videoViewDate,
     exchangeDate: schedule.exchangeDate,
+    assignmentRevealDate: schedule.assignmentRevealDate,
+    analysisLessons: schedule.analysisLessons ?? null,
+    preExchangeWindow: schedule.preExchangeWindow || '',
   }]));
 }
 
@@ -602,8 +605,8 @@ const streamingBundleHandler: RequestHandler = async (req, res) => {
       filters: exportQuery,
       study_phase: studyPhase || 'all',
       study_schedule_snapshot: scheduleSnapshot(schedules),
-      phase_definition_source: 'study_schedules + phaseForLocalDate(local_date)',
-      analysis_period_definition_source: 'study_schedules + analysisPeriodForLocalDate(local_date); comparison C1/C2/Post are analysis boundaries only',
+      phase_definition_source: 'study_schedules + phaseForLocalDate(local_date, schedule, started_at)',
+      analysis_period_definition_source: 'study_schedules v2: comparison lesson windows, intervention exposure dates and optional final lesson time (JST)',
       phase_comparison_filter_exclusions: ['personaId', 'studyPhase'],
       assigned_country_persona_definition: 'assigned_partner_country compared with persona_country after country normalization',
       assignment_country_provenance: 'immutable session-time snapshot when present; blank remains blank and is never silently backfilled from the current student assignment record',
