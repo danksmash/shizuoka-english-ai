@@ -354,7 +354,19 @@ router.get('/research-rq1/bundle.zip', requireManagementRole(['researcher']), as
       { name: 'persona_transition.csv', content: serializeRq1Csv(transitions, RQ1_TRANSITION_HEADERS) },
       { name: 'rq1_analysis_spec.json', content: JSON.stringify(RQ1_ANALYSIS_SPEC, null, 2) },
     ];
+    // A frozen target table alone does not establish that the model is estimable.
+    const coverage = ['intervention', 'comparison'].flatMap((condition) =>
+      ['period1', 'period2', 'period3'].map((period) => {
+        const rows = choices.filter((row) => row.school_condition === condition
+          && row.analysis_period === period && Number(row.selection_included || 0) === 1);
+        return { condition, period, included: rows.length,
+          visitor: rows.filter((row) => row.visitor_match === 0 || row.visitor_match === 1).length,
+          assigned: rows.filter((row) => row.assigned_target_reference_match === 0 || row.assigned_target_reference_match === 1).length };
+      }));
+    const visitorReady = coverage.filter((cell) => cell.period !== 'period3').every((cell) => cell.visitor > 0);
+    const assignedReady = coverage.filter((cell) => cell.period !== 'period1').every((cell) => cell.assigned > 0);
     const manifest = {
+      analysis_period_coverage: coverage,
       export_id: `rq1_export_${Date.now()}`,
       exported_at: exportedAt,
       target_table_status: targetStatus.config.status,
@@ -368,9 +380,9 @@ router.get('/research-rq1/bundle.zip', requireManagementRole(['researcher']), as
         persona_transition: transitions.length,
       },
       readiness: {
-        visitor_set_analysis: choices.some((row) => String(row.visitor_country_set || '')),
+        visitor_set_analysis: visitorReady,
         assigned_country_target_table_status: targetStatus.config.status,
-        assigned_country_formal_ready: targetStatus.formalReady,
+        assigned_country_formal_ready: targetStatus.formalReady && assignedReady,
       },
       rule: 'Phase 1→2 visitor-set analysis is available once class visitor-country sets are configured. Final Phase 2→3 assigned-country inference requires a frozen target-country table. Raw session assignment snapshots are never backfilled.',
     };
