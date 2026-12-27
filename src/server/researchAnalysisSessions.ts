@@ -83,7 +83,7 @@ export async function saveAnalysisSessionOverride(args: {
 
 function phaseId(row: Record<string, any>, schedule: StudyScheduleRecord | undefined): string {
   if (!schedule || String(row.school_condition || '') === 'comparison') return '';
-  const phase = phaseForLocalDate(String(row.local_date || ''), schedule);
+  const phase = phaseForLocalDate(String(row.local_date || ''), schedule, row.local_started_at);
   if (phase === 'unknown_virtual_other') return 'phase1';
   if (phase === 'anticipated_other') return 'phase2';
   if (phase === 'identified_real_other') return 'phase3';
@@ -148,7 +148,7 @@ export async function buildAnalysisSessionRowsFromExportRows(
     const sessionId = String(row.session_id || '');
     const classId = String(row.class_id || '');
     const schedule = scheduleByClass.get(classId);
-    const analysisPeriod = schedule ? analysisPeriodForLocalDate(String(row.local_date || ''), schedule) : '';
+    const analysisPeriod = schedule ? analysisPeriodForLocalDate(String(row.local_date || ''), schedule, row.local_started_at) : '';
     const studyPhase = phaseId(row, schedule);
     const dataScope = researchDataScopeForRow(row);
     const manual = getManualResearchExclusion(sessionId);

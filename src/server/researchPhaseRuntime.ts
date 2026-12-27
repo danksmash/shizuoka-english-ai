@@ -65,7 +65,7 @@ export function filterSessionsForStudyPhase(
     if (String(session.schoolCondition || '') === 'comparison' || /^[56]-C[1-9]$/.test(String(session.classId || ''))) return false;
     const schedule = byClass.get(String(session.classId || ''));
     const localDate = sessionLocalDate(session);
-    return Boolean(schedule && localDate && phaseForLocalDate(localDate, schedule) === target);
+    return Boolean(schedule && localDate && phaseForLocalDate(localDate, schedule, session.startedAt) === target);
   });
 }
 

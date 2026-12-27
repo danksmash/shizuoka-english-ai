@@ -73,7 +73,7 @@ function phaseIdForRow(row: Row, schedules: StudyScheduleRecord[]): PhaseId | ''
   const schedule = schedules.find((item) => item.classId === String(row.class_id || row.classId || ''));
   const localDate = String(row.local_date || row.localDate || '');
   if (!schedule || !localDate) return '';
-  const phase = phaseForLocalDate(localDate, schedule);
+  const phase = phaseForLocalDate(localDate, schedule, row.local_started_at || row.startedAt);
   if (phase === 'unknown_virtual_other') return 'phase1';
   if (phase === 'anticipated_other') return 'phase2';
   if (phase === 'identified_real_other') return 'phase3';
@@ -285,7 +285,7 @@ export function augmentSessionRowsWithPhase(rows: Row[], schedules: StudySchedul
     const schedule = schedules.find((item) => item.classId === classId);
     const localDate = String(row.local_date || row.localDate || '');
     const studyPhase = phaseIdForRow(row, schedules);
-    const analysisPeriod = schedule ? analysisPeriodForLocalDate(localDate, schedule) : '';
+    const analysisPeriod = schedule ? analysisPeriodForLocalDate(localDate, schedule, row.local_started_at || row.startedAt) : '';
     const assigned = normalizedResearchCountry(row.assigned_partner_country);
     const selected = normalizedResearchCountry(row.persona_country);
     const visitorCountries = schedule?.announcedVisitorCountries || [];
@@ -439,6 +439,8 @@ function scheduleSnapshot(schedules: StudyScheduleRecord[]) {
     videoViewDate: schedule.videoViewDate,
     assignmentRevealDate: schedule.assignmentRevealDate,
     exchangeDate: schedule.exchangeDate,
+    analysisLessons: schedule.analysisLessons ?? null,
+    preExchangeWindow: schedule.preExchangeWindow || '',
   }]));
 }
 
@@ -642,8 +644,8 @@ const bundleHandler: RequestHandler = async (req, res) => {
       filters: exportQuery,
       study_phase: studyPhase || 'all',
       study_schedule_snapshot: scheduleSnapshot(schedules),
-      phase_definition_source: 'study_schedules + phaseForLocalDate(local_date)',
-      analysis_period_definition_source: 'study_schedules + analysisPeriodForLocalDate(local_date); known boundaries are usable before future dates are configured; comparison C1/C2/Post are analysis boundaries only',
+      phase_definition_source: 'study_schedules + phaseForLocalDate(local_date, schedule, started_at)',
+      analysis_period_definition_source: 'study_schedules v2: comparison lesson windows, intervention exposure dates and optional final lesson time (JST)',
       phase_comparison_filter_exclusions: ['personaId', 'studyPhase'],
       visitor_country_persona_definition: 'announcedVisitorCountries class-level historical configuration compared with persona_country; Phase 1 uses the future announced set only as a retrospective analysis reference',
       visitor_country_provenance: 'class-level study_schedules configuration joined at export time; raw session documents are never rewritten',
