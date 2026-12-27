@@ -164,10 +164,19 @@ export function phaseForLocalDate(localDate: string, schedule: Pick<StudySchedul
   return 'identified_real_other';
 }
 
+// Historical comparison cohort: analytical windows are independent of exposure dates.
+export function comparisonAnalysisPeriod2026(localDate: string): AnalysisPeriod {
+  if (!isRealIsoDate(localDate) || localDate < '2026-10-06' || localDate > '2026-11-16') return '';
+  if (localDate < '2026-10-26') return 'period1';
+  if (localDate < '2026-11-12') return 'period2';
+  return 'period3';
+}
+
 export function analysisPeriodForLocalDate(
   localDate: string,
-  schedule: Pick<StudyScheduleSnapshot, 'appStartDate' | 'nationalityRevealDate' | 'announcedVisitorCountries' | 'videoViewDate' | 'assignmentRevealDate' | 'exchangeDate'>,
+  schedule: Pick<StudyScheduleSnapshot, 'appStartDate' | 'nationalityRevealDate' | 'announcedVisitorCountries' | 'videoViewDate' | 'assignmentRevealDate' | 'exchangeDate'> & { classId?: string },
 ): AnalysisPeriod {
+  if (schedule.classId === '6-C1' && schedule.appStartDate.startsWith('2026-')) return comparisonAnalysisPeriod2026(localDate);
   if (!isRealIsoDate(localDate) || !schedule.appStartDate) return '';
   if (localDate < schedule.appStartDate) return '';
   if (schedule.exchangeDate && localDate >= schedule.exchangeDate) return '';
